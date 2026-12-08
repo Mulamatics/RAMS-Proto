@@ -29,3 +29,13 @@ def load_rules(path: str | Path | None = None) -> Rules:
     if not isinstance(data, dict) or "version" not in data:
         raise ValueError(f"{p}: rules file must be a mapping with a 'version' key")
     return Rules(version=str(data["version"]), hash=hashlib.sha256(raw).hexdigest()[:12], data=data)
+
+
+def zones(rules: Rules, active_only: bool = True) -> dict[str, dict[str, Any]]:
+    """Zone id -> {bbox: [W,S,E,N], roads: path, active: bool}, from the rules file."""
+    z = rules.data.get("zones", {})
+    return {k: v for k, v in z.items() if v.get("active", False) or not active_only}
+
+
+def sun_elevation_min_deg(rules: Rules) -> float:
+    return float(rules.data["coverage"]["daylight_sun_elevation_min_deg"])
