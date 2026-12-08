@@ -1,0 +1,68 @@
+{
+ "train_images": 7706,
+ "test_images": 1959,
+ "xml_files": 7706,
+ "images_without_xml": [],
+ "n_images_without_xml": 0,
+ "xml_without_image": [],
+ "n_xml_without_image": 0,
+ "broken_xml": [],
+ "xml_with_zero_objects": 3921,
+ "xml_with_zero_objects_examples": [
+  "India_000000",
+  "India_000001",
+  "India_000002",
+  "India_000003",
+  "India_000007",
+  "India_000012",
+  "India_000016",
+  "India_000018",
+  "India_000019",
+  "India_000022"
+ ],
+ "boxes_per_class": {
+  "D40": 3187,
+  "D44": 1062,
+  "D00": 1555,
+  "D20": 2021,
+  "D01": 179,
+  "D11": 45,
+  "D10": 68,
+  "D50": 28,
+  "D43": 57,
+  "D0w0": 1
+ },
+ "images_per_class": {
+  "D40": 1530,
+  "D44": 869,
+  "D00": 1109,
+  "D20": 1758,
+  "D01": 118,
+  "D11": 36,
+  "D10": 60,
+  "D50": 28,
+  "D43": 57,
+  "D0w0": 1
+ },
+ "total_boxes": 8203,
+ "boxes_per_image_hist": {
+  "0": 3921,
+  "1": 1623,
+  "2": 1073,
+  "3": 535,
+  "4": 273,
+  "5": 128,
+  "6": 57,
+  "7": 57,
+  "8": 17,
+  "9": 13,
+  "10": 5,
+  "13": 3,
+  "14": 1
+ },
+ "image_sizes_in_xml": {
+  "720x720": 7706
+ },
+ "n_bad_boxes": 0,
+ "bad_box_examples": []
+}
