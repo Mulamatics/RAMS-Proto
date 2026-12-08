@@ -1,0 +1,30 @@
+# Open-data rules (main plan Appendix C, section grade) plus the coverage-audit
+# parameters from Appendix B. Values marked [guess] are not in the plan.
+version: open-v0.1
+inherits: field-v0
+
+grade:
+  A: {observed_min: 0.80, max_age_months: 12}
+  B: {observed_min: 0.50, max_age_months: 24}
+  C: {otherwise: true, exclude_from: [ranking, validation]}
+
+coverage:
+  section_length_m: 100
+  station_spacing_m: 5
+  image_behind_station_m: [3, 15]
+  heading_tolerance_deg: 30
+  view_half_angle_deg: 25
+  quality_score_min: 0.5
+  null_quality_eligible: false      # plan: "empty and passed by a person"; no person pass yet
+  max_age_months: 24
+  older_imagery_max_age_months: 36  # G0 fallback, sections labelled "older imagery"
+  daylight_sun_elevation_min_deg: 10   # [guess] plan says only "daylight"
+  g0_min_km_grade_ab: 40
+  mapillary:
+    max_bbox_sq_deg: 0.01
+    result_limit: 2000
+    min_cell_deg: 0.0005
+  road_classes_main: [motorway, trunk, primary, secondary, tertiary,
+                      motorway_link, trunk_link, primary_link, secondary_link, tertiary_link]
+  road_classes_all: [motorway, trunk, primary, secondary, tertiary, unclassified, residential,
+                     motorway_link, trunk_link, primary_link, secondary_link, tertiary_link]
