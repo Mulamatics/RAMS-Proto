@@ -1,0 +1,63 @@
+# secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# data and caches (never commit data or imagery)
+data/raw/
+data/cache/
+data/**/cache/
+data/downloads/
+*.parquet
+*.feather
+*.sqlite
+*.gpkg
+*.mbtiles
+*.pmtiles
+*.tif
+*.tiff
+
+# image caches (Mapillary pixels must not be stored)
+img_cache/
+image_cache/
+.cache/
+tmp/
+*.jpg
+*.jpeg
+*.png
+!figures/*.png
+*.webp
+
+# model weights and large downloads
+*.pt
+*.pth
+*.onnx
+*.ckpt
+*.safetensors
+*.bin
+*.h5
+runs/
+checkpoints/
+weights/
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+.ipynb_checkpoints/
+
+# local
+.DS_Store
+infra/pgdata/

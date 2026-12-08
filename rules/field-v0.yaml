@@ -1,0 +1,53 @@
+version: rules-v0.1
+status: "Mulamatics draft. All URCI and DPI numbers are guesses for CRRI to replace."
+
+irc82:
+  edition: "IRC:82-2015"
+  table: "5.3 urban roads"
+  ranges:            # % of section area; rut depth in mm
+    cracking:   {good: "<5",  fair: "5-15",       poor: ">15"}
+    ravelling:  {good: "<5",  fair: "5-10",       poor: ">10"}
+    potholes:   {good: "=0",  fair: ">0 to 0.5",  poor: ">0.5"}
+    settlement: {good: "<1",  fair: "1-5",        poor: ">5"}
+    rut_mm:     {good: "<5",  fair: "5-10",       poor: ">10"}
+  appendix4_weights:
+    cracking: 1.0
+    ravelling: 0.75
+    potholes: 0.5
+    settlement: 0.75
+    rut_mm: 1.0
+
+urci:
+  deduct_curves:     # [extent %, deduct]; straight lines between points
+    cracking:   [[0, 0], [5, 30], [15, 60], [40, 75]]
+    ravelling:  [[0, 0], [5, 30], [10, 60], [30, 75]]
+    potholes:   [[0, 0], [0.01, 30], [0.5, 60], [3, 90]]
+    patching:   [[0, 0], [10, 20], [30, 40]]
+    edge_break: [[0, 0], [5, 20], [20, 40]]   # % of section length
+  combine: {largest: 1.0, second: 0.5, rest: 0.25}
+  bands: {good_min: 70, fair_min: 40}
+  must_do:
+    potholes_pct_above: 0.5
+    road_classes: [arterial, sub_arterial]
+
+dpi:
+  silt_proxy_weights:
+    dust_deposit: 0.35
+    unpaved_edge: 0.25
+    cd_waste: 0.15
+    kerb_footpath_gap: 0.15
+    edge_break: 0.10
+    vegetation_credit: -0.10
+  traffic_per_day_default:   # replace with counts
+    arterial: 40000
+    sub_arterial: 20000
+    collector: 8000
+    local: 2000
+  weight_index:              # relative, not tons
+    local: 1.0
+    collector: 1.2
+    sub_arterial: 1.4
+    arterial: 1.6
+    industrial_multiplier: 1.5
+  weight_exponent: 1.02      # AP-42
+  silt_calibration: null     # f(S) = S until silt samples exist

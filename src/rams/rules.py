@@ -1,0 +1,31 @@
+"""Load a versioned rules file (YAML) and tag it with a content hash.
+
+Every result computed from a rules file should carry `hash` so it can be
+reproduced (main plan: science is configuration).
+"""
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+RULES_DIR = Path(__file__).resolve().parents[2] / "rules"
+
+
+@dataclass(frozen=True)
+class Rules:
+    version: str
+    hash: str
+    data: dict[str, Any]
+
+
+def load_rules(path: str | Path | None = None) -> Rules:
+    p = Path(path) if path else RULES_DIR / "field-v0.yaml"
+    raw = p.read_bytes()
+    data = yaml.safe_load(raw)
+    if not isinstance(data, dict) or "version" not in data:
+        raise ValueError(f"{p}: rules file must be a mapping with a 'version' key")
+    return Rules(version=str(data["version"]), hash=hashlib.sha256(raw).hexdigest()[:12], data=data)
