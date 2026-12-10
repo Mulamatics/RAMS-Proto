@@ -1,0 +1,93 @@
+"""Task 1.2: observe test, grade, sequence ranking and frame thinning (synthetic data)."""
+from datetime import datetime, timezone
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from rams.mapillary.select import (adiff, convergence, eligible, grade_of, observe_pairs, rank_sequences, sun_elevation,
+                                   thin)
+from rams.rules import RULES_DIR, load_rules
+
+R = load_rules(RULES_DIR / "open-v0.1.yaml").data
+C, G, F = R["coverage"], R["grade"], R["frame_selection"]
+
+
+def test_rules_match_plan():
+    assert F["max_frames"] == 25 and F["frame_spacing_m"] == 4 and F["grades"] == ["A", "B"]
+    assert C["image_behind_station_m"] == [3, 15] and C["heading_tolerance_deg"] == 30 and C["view_half_angle_deg"] == 25
+
+
+def test_adiff_wraps():
+    assert adiff(359, 1) == 2 and adiff(10, 190) == 180 and adiff(0, 0) == 0
+
+
+def test_convergence_sign_delhi():
+    # east of 75 E in zone 43N, grid north lies east of true north: true = grid + ~1.05 deg
+    assert convergence(77.2, 28.6) == pytest.approx(1.05, abs=0.02)
+
+
+def test_sun_elevation_delhi():
+    noon = datetime(2026, 6, 21, 6, 45, tzinfo=timezone.utc).timestamp() * 1000   # ~12:15 IST
+    night = datetime(2026, 6, 21, 18, 30, tzinfo=timezone.utc).timestamp() * 1000
+    assert sun_elevation(noon, 28.6, 77.2) > 80 and sun_elevation(night, 28.6, 77.2) < -30
+
+
+def images(**cols):
+    n = len(next(iter(cols.values())))
+    base = dict(age_months=[1.0] * n, sun_deg=[45.0] * n, quality_score=[0.8] * n, compass_grid=[0.0] * n,
+                is_pano=[False] * n)
+    base.update(cols)
+    return pd.DataFrame(base)
+
+
+def test_eligible_rules():
+    im = images(age_months=[1, 30, 1, 1, 1, 1], sun_deg=[45, 45, 5, 45, 45, 45],
+                quality_score=[0.8, 0.8, 0.8, 0.3, np.nan, 0.8], compass_grid=[0, 0, 0, 0, 0, np.nan])
+    assert eligible(im, C).tolist() == [True, False, False, False, False, False]
+    im.loc[5, "is_pano"] = True                  # a 360 image needs no compass
+    assert eligible(im, C)[5]
+
+
+def test_observe_pairs():
+    # one station at the origin, travel bearing 0 (north); images south of it
+    sta = pd.DataFrame({"x": [0.0], "y": [0.0], "bearing_deg": [0.0]})
+    im = images(x=[0, 0, 0, 0, 0, 6, 0], y=[-10, -2, -20, -10, -10, -10, -10],
+                compass_grid=[5, 0, 0, 180, 0, 0, np.nan], is_pano=[False] * 6 + [True])
+    pairs = observe_pairs(sta, im, np.ones(len(im), bool), C)
+    # 0: 10 m behind, heading 5 deg off -> yes; 1: too close; 2: too far; 3: facing back; 4: dead behind -> yes;
+    # 5: station 31 deg off the camera axis -> no; 6: 360, heading = travel -> yes
+    assert sorted(pairs["img"].tolist()) == [0, 4, 6]
+
+
+def test_grade_of():
+    assert grade_of(0.9, 6, G) == "A"
+    assert grade_of(0.9, 18, G) == "B"
+    assert grade_of(0.6, 6, G) == "B"
+    assert grade_of(0.4, 1, G) == "C"
+    assert grade_of(0.9, np.inf, G) == "C"
+
+
+def test_thin_gap_and_cap():
+    m = np.arange(0, 120, 1.0)                    # an image every metre
+    k = thin(m, F["min_gap_m"], F["max_frames"])
+    assert len(k) == F["max_frames"] and k[0] == 0
+    assert np.diff(m[k]).min() >= F["min_gap_m"]
+    k2 = thin(np.array([0, 1, 2, 3.5, 9]), 3, 25)
+    assert k2.tolist() == [0, 3, 4]
+
+
+def pairs_for(rows):
+    """rows: (seq, n_stations_observed, age, pano, q) -> pair rows on one key."""
+    out = []
+    for seq, n, age, pano, q in rows:
+        out += [dict(key="k", st=i, img=hash((seq, i)), seq=seq, age=age, pano=pano, q=q) for i in range(n)]
+    return pd.DataFrame(out)
+
+
+def test_rank_prefers_coverage_then_newest_then_perspective():
+    n = pd.Series({"k": 20})
+    # A: newest but covers 20% ; B: covers 100%, 8 mo, 360 ; C: covers 90%, 9 mo, perspective ; D: covers 100%, 14 mo
+    p = pairs_for([("A", 4, 1, False, .9), ("B", 20, 8, True, .9), ("C", 18, 9, False, .9), ("D", 20, 14, False, .9)])
+    r = rank_sequences(p, n, F)
+    assert r["seq"].tolist() == ["C", "B", "D", "A"]   # A fails covers_min; B,C same 6-month bucket -> perspective wins

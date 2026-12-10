@@ -24,6 +24,7 @@ coverage:
     max_bbox_sq_deg: 0.01
     result_limit: 2000
     min_cell_deg: 0.0005
+    bbox_pad_deg: 0.0003            # [guess] ~30 m: keep images just outside a zone that see stations inside it
   road_classes_main: [motorway, trunk, primary, secondary, tertiary,
                       motorway_link, trunk_link, primary_link, secondary_link, tertiary_link]
   road_classes_all: [motorway, trunk, primary, secondary, tertiary, unclassified, residential,
@@ -61,3 +62,23 @@ network:
   station_spacing_tolerance_m: 0.001
   road_classes_network: [motorway, trunk, primary, secondary, tertiary, unclassified, residential,
                          motorway_link, trunk_link, primary_link, secondary_link, tertiary_link]
+
+# Task 1.2: frame selection (main plan Section 5.5, step 2) and 360-degree views (step 3).
+# Eligibility and the observe test are the coverage keys above (Appendix B).
+frame_selection:
+  asof: "2026-12-11"                # date image age is measured from for this selection
+  road_classes: road_classes_main   # key under coverage: which roads get coverage and frames
+  grades: [A, B]                    # section-directions that get frames (C is out of ranking and validation)
+  max_frames: 25                    # per section and direction
+  frame_spacing_m: 4                # plan: "one every 4 m or so"
+  min_gap_m: 3                      # [guess] greedy along-road gap between kept frames, before the 25 cap
+  min_sequence_coverage: 0.5        # [guess] a sequence "covers" a section-direction at this observed share (= grade B)
+  age_bucket_months: 6              # [guess] captures this close in age count as equally new
+  # one sequence per section-direction; earlier keys win (quality and daylight are hard filters)
+  sequence_rank: [covers_min, newest_bucket, perspective, coverage, newest]
+  pano_views:                       # main plan 5.5 step 3
+    fov_deg: 90
+    pitch_deg: -15
+    size_px: 1024                   # [guess] output view size
+    views: [along, against]
+  thumb_field: thumb_2048_url
