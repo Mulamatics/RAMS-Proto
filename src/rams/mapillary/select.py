@@ -32,7 +32,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import shapely
 from pyproj import Proj, Transformer
 from scipy.spatial import cKDTree
 
@@ -254,7 +253,33 @@ def thin(m: np.ndarray, min_gap: float, max_n: int) -> np.ndarray:
     return keep
 
 
-def pick_frames(sta, secs, links, im, pairs, cov, F) -> pd.DataFrame:
+def pair_along_m(st_m, st_x, st_y, st_bearing, fwd, img_x, img_y):
+    """Image position along the link (m from its start) implied by one observed station.
+
+    The image is behind the station by the distance projected on the direction of
+    travel. Measured this way, an image on the road before the link start gets a
+    negative position (or one past the link end, for 'rev'), instead of all such
+    images collapsing onto the link end as a projection onto the link would do.
+    """
+    b = np.radians(st_bearing)
+    behind = (st_x - img_x) * np.sin(b) + (st_y - img_y) * np.cos(b)
+    return np.where(fwd, st_m - behind, st_m + behind)
+
+
+def image_positions(chosen: pd.DataFrame, sta: pd.DataFrame, im: pd.DataFrame) -> pd.DataFrame:
+    """Per (key, image): along_m (median over its observed stations) and the road bearing at its nearest station."""
+    s, i = chosen["st"].to_numpy(), chosen["img"].to_numpy()
+    sx, sy = sta["x"].to_numpy()[s], sta["y"].to_numpy()[s]
+    ix, iy = im["x"].to_numpy()[i], im["y"].to_numpy()[i]
+    brg = sta["bearing_deg"].to_numpy()[s]
+    a = pair_along_m(sta["m"].to_numpy()[s], sx, sy, brg, sta["direction"].to_numpy()[s] == "fwd", ix, iy)
+    q = chosen[["key", "img"]].assign(along=a, dist=np.hypot(sx - ix, sy - iy), brg=brg)
+    nearest = q.loc[q.groupby(["key", "img"])["dist"].idxmin(), ["key", "img", "brg"]]
+    pos = q.groupby(["key", "img"])["along"].median().rename("along_m").reset_index()
+    return pos.merge(nearest, on=["key", "img"]).rename(columns={"brg": "road_bearing_grid"})
+
+
+def pick_frames(sta, im, pairs, cov, F) -> pd.DataFrame:
     key = (sta["section_id"] + "|" + sta["direction"]).to_numpy()
     want = set(cov.loc[cov["grade"].isin(F["grades"]), "key"])
     sel = np.isin(key[pairs["st"].to_numpy()], list(want))
@@ -272,17 +297,9 @@ def pick_frames(sta, secs, links, im, pairs, cov, F) -> pd.DataFrame:
     reasons = {k: why(b, second.loc[k] if k in second.index else None, F) for k, b in best.iterrows()}
 
     chosen = p.merge(best[["seq"]].reset_index(), on=["key", "seq"])
-    bearing = sta["bearing_deg"].to_numpy()
-    per_img = chosen.groupby(["key", "img"]).agg(st_first=("st", "min")).reset_index()
-    sec_link = secs.set_index("section_id")["link_id"]
-    link_geom = dict(zip(links["link_id"], shapely.from_wkt(links["geom_wkt"].to_numpy())))
+    per_img = image_positions(chosen, sta, im)
     per_img["section_id"] = per_img["key"].str.split("|").str[0]
     per_img["direction"] = per_img["key"].str.split("|").str[1]
-    geoms = np.array([link_geom[sec_link[s]] for s in per_img["section_id"]], dtype=object)
-    pts = shapely.points(im["x"].to_numpy()[per_img["img"]], im["y"].to_numpy()[per_img["img"]])
-    per_img["along_m"] = shapely.line_locate_point(geoms, pts)
-    # nearest observed station gives the road bearing for 360 views (grid -> true)
-    per_img["road_bearing_grid"] = bearing[per_img["st_first"]]
 
     out = []
     for k, g in per_img.groupby("key", sort=True):
@@ -331,7 +348,7 @@ def run(rules: Rules) -> dict:
     links, secs, sta = load_network(C[F["road_classes"]])
     pairs = observe_pairs(sta, im, elig, C)
     cov = coverage(sta, im, pairs, G, asof_ms)
-    fp = pick_frames(sta, secs, links, im, pairs, cov, F)
+    fp = pick_frames(sta, im, pairs, cov, F)
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     im_out = im.drop(columns=["lon", "lat"]).assign(eligible=elig)

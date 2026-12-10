@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS frame_pick (
   direction    text NOT NULL CHECK (direction IN ('fwd', 'rev')),
   rank         int  NOT NULL,                   -- 1 = first along the direction of travel
   image_id     text NOT NULL REFERENCES mly_image,
-  along_m      real,                            -- image position projected on the link, from its start
+  along_m      real,                            -- image position along the link from its start, via its stations (can be < 0 or > link length)
   gap_m        real,                            -- distance from the previous pick
   view_yaw_deg real,                            -- 360 only: true bearing of the 'along' view; 'against' = +180
   reason       text NOT NULL,

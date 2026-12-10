@@ -5,8 +5,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from rams.mapillary.select import (adiff, convergence, eligible, grade_of, observe_pairs, rank_sequences, sun_elevation,
-                                   thin)
+from rams.mapillary.select import (adiff, convergence, eligible, grade_of, observe_pairs, pair_along_m, rank_sequences,
+                                   sun_elevation, thin)
 from rams.rules import RULES_DIR, load_rules
 
 R = load_rules(RULES_DIR / "open-v0.1.yaml").data
@@ -91,3 +91,14 @@ def test_rank_prefers_coverage_then_newest_then_perspective():
     p = pairs_for([("A", 4, 1, False, .9), ("B", 20, 8, True, .9), ("C", 18, 9, False, .9), ("D", 20, 14, False, .9)])
     r = rank_sequences(p, n, F)
     assert r["seq"].tolist() == ["C", "B", "D", "A"]   # A fails covers_min; B,C same 6-month bucket -> perspective wins
+
+
+def test_pair_along_m_before_link_start():
+    # link runs north from (0, 0); station at m=2.5 (x=0, y=2.5), bearing 0
+    # fwd: images 10 m and 6 m south of the link start sit before it -> negative, and stay apart
+    a = pair_along_m(2.5, 0.0, 2.5, 0.0, True, np.array([0.0, 0.0]), np.array([-10.0, -6.0]))
+    assert a.tolist() == pytest.approx([-10.0, -6.0])
+    # rev on a 100 m link: travel south, station at m=97.5 (y=97.5); image 8 m past the end (y=108)
+    assert pair_along_m(97.5, 0.0, 97.5, 180.0, False, 0.0, 108.0) == pytest.approx(108.0)
+    # a sideways offset does not change the along position
+    assert pair_along_m(50.0, 0.0, 50.0, 0.0, True, 3.0, 40.0) == pytest.approx(40.0)
