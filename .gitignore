@@ -10,6 +10,7 @@ data/raw/
 data/cache/
 data/**/cache/
 data/downloads/
+data/network/
 *.parquet
 *.feather
 *.sqlite

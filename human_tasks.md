@@ -8,6 +8,8 @@ The owner does or decides everything in this file. Agents never do these things.
 
 ## Waiting on you now
 
+- [x] **1.1 Docker access on this machine.** Granted on 2026-12-11; PostGIS started and the network load ran and was checked.
+
 - [x] **Disk space.** Docker cleared on 2026-12-08; 45 GB is free now.
 - [x] **0.4 RDD2022 and CVAT:** merged into `main` on 2026-12-08.
 - [ ] **0.4 CVAT admin account.** CVAT v2.84.0 is running at http://localhost:8080 but has no users. Choose a password and run: `cd /home/nishant-dixit/crri/cvat && docker exec -it cvat_server bash -ic 'python3 ~/manage.py createsuperuser'`. Then log in at http://localhost:8080.
