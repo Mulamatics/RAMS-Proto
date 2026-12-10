@@ -23,8 +23,9 @@ OUT = ROOT / "audit/coverage/out"; OUT.mkdir(exist_ok=True, parents=True)
 ASOF = datetime.fromisoformat(RULES["audit"]["asof"]).replace(tzinfo=timezone.utc)   # from rules file
 TO_M = Transformer.from_crs(4326, 32643, always_xy=True).transform
 
-# zone id -> (bbox W,S,E,N, road source); all from the rules file (zones:), including inactive Noida
-ZONES = {z: (tuple(v["bbox"]), ROOT / v["roads"]) for z, v in _zones(_R, active_only=False).items()}
+# zone id -> (bbox W,S,E,N, road source); all from the rules file (zones:), including inactive Noida.
+# audit_roads, not roads: the audit keeps its G0 Overpass inputs; roads is the task 1.1 network build input.
+ZONES = {z: (tuple(v["bbox"]), ROOT / v["audit_roads"]) for z, v in _zones(_R, active_only=False).items()}
 
 def months_ago(ms):
     d = ASOF - datetime.fromtimestamp(ms / 1000, tz=timezone.utc)

@@ -1,9 +1,12 @@
 """Load data/network/*.csv.gz into PostGIS (task 1.1). Replaces the network tables.
 
 Usage: python -m rams.network.load_pg
-Connection from env: POSTGRES_HOST (default 127.0.0.1), POSTGRES_PORT (5433),
-POSTGRES_USER (rams), POSTGRES_DB (rams), POSTGRES_PASSWORD (rams_dev_only,
-the infra/docker-compose.yml default).
+Connection from the environment, else the repo's .env (copy .env.example):
+POSTGRES_HOST (default 127.0.0.1), POSTGRES_PORT (5433), POSTGRES_USER (rams),
+POSTGRES_DB (rams), POSTGRES_PASSWORD (required, no default).
+
+Refuses to load unless data/network/manifest.json is a full build of exactly the
+active zones in the rules file, so a partial or stale build cannot replace the tables.
 """
 from __future__ import annotations
 
@@ -12,19 +15,53 @@ import json
 import os
 import sys
 from datetime import date
+from pathlib import Path
+from typing import Any
 
 import psycopg
 
 from rams.network.build import OUT_DIR, ROOT
+from rams.rules import RULES_DIR, Rules, load_rules, zones
 
 MIGRATION = ROOT / "db/migrations/001_network.sql"
 
 
-def connect() -> psycopg.Connection:
+def _dotenv(path: Path = ROOT / ".env") -> dict[str, str]:
+    """KEY=VALUE lines of the repo's .env (gitignored), if there is one."""
+    if not path.exists():
+        return {}
+    out = {}
+    for line in path.read_text().splitlines():
+        k, sep, v = line.strip().partition("=")
+        if sep and k and not k.startswith("#"):
+            out[k.removeprefix("export ").strip()] = v.strip().strip("'\"")
+    return out
+
+
+def connect(env: dict[str, str] | None = None) -> psycopg.Connection:
+    env = {**_dotenv(), **os.environ} if env is None else env
+    password = env.get("POSTGRES_PASSWORD")
+    if not password:
+        sys.exit("POSTGRES_PASSWORD is not set. Set it in the environment or in .env "
+                 "(see .env.example for the local compose database).")
     return psycopg.connect(
-        host=os.environ.get("POSTGRES_HOST", "127.0.0.1"), port=os.environ.get("POSTGRES_PORT", "5433"),
-        user=os.environ.get("POSTGRES_USER", "rams"), dbname=os.environ.get("POSTGRES_DB", "rams"),
-        password=os.environ.get("POSTGRES_PASSWORD", "rams_dev_only"))
+        host=env.get("POSTGRES_HOST", "127.0.0.1"), port=env.get("POSTGRES_PORT", "5433"),
+        user=env.get("POSTGRES_USER", "rams"), dbname=env.get("POSTGRES_DB", "rams"),
+        password=password)
+
+
+def check_manifest(manifest: dict[str, Any], rules: Rules) -> None:
+    """Raise ValueError unless the manifest is a full build of exactly the active zones."""
+    built = manifest.get("zones_built")
+    if built is None:
+        raise ValueError("manifest has no zones_built (made by an older build); rebuild with "
+                         "python -m rams.network.build")
+    active = list(zones(rules))
+    if manifest.get("partial") or sorted(built) != sorted(active):
+        raise ValueError(f"manifest covers {', '.join(built) or 'no zones'} but the active zones are "
+                         f"{', '.join(active)}; rebuild all zones with python -m rams.network.build")
+    if not manifest.get("counts", {}).get("links"):
+        raise ValueError("manifest has no links")
 
 
 def _copy(cur, table: str, cols: str, path, select: str) -> int:
@@ -38,7 +75,13 @@ def _copy(cur, table: str, cols: str, path, select: str) -> int:
 
 
 def main() -> None:
+    if not (OUT_DIR / "manifest.json").exists():
+        sys.exit(f"{OUT_DIR / 'manifest.json'} missing; run python -m rams.network.build first")
     manifest = json.loads((OUT_DIR / "manifest.json").read_text())
+    try:
+        check_manifest(manifest, load_rules(RULES_DIR / "open-v0.1.yaml"))
+    except ValueError as ex:
+        sys.exit(f"not loading {OUT_DIR / 'manifest.json'}: {ex}. Tables unchanged.")
     with connect() as conn, conn.cursor() as cur:
         cur.execute(MIGRATION.read_text())
         cur.execute("TRUNCATE station, section, link CASCADE")

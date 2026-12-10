@@ -19,7 +19,9 @@ Conventions
 - Station `m` is measured from the start of the link; `bearing` is the direction
   of travel for that station's direction, degrees clockwise from grid north.
 
-Usage: python -m rams.network.build [ZONE ...]   (writes data/network/)
+Usage: python -m rams.network.build            (all active zones -> data/network/)
+       python -m rams.network.build ZONE ...   (those zones only -> data/network/partial/)
+Zone names must be active zones in the rules file; any other name is an error.
 """
 from __future__ import annotations
 
@@ -41,7 +43,7 @@ from shapely import wkt
 from shapely.geometry import LineString, box
 from shapely.ops import substring
 
-from rams.rules import RULES_DIR, Rules, load_rules, zones
+from rams.rules import RULES_DIR, Rules, load_rules, select_zones, zones
 
 ROOT = RULES_DIR.parent
 OUT_DIR = ROOT / "data/network"
@@ -373,25 +375,61 @@ def summarise(links: list[Link], secs: list[Section], stas: list[Station]) -> di
                                  "max": _r(lens.max(), 1)}}
 
 
-def main(argv: list[str]) -> None:
+def snapshot_warnings(snapshots: dict[str, str | None], max_spread_days: float) -> list[str]:
+    """Zones whose road file has no snapshot date, and zones built from snapshots
+    further apart than max_spread_days (e.g. one zone re-fetched from a lagging mirror)."""
+    out, ts = [], {}
+    for z, s in snapshots.items():
+        try:
+            ts[z] = datetime.fromisoformat(str(s).replace("Z", "+00:00")) if s else None
+        except ValueError:
+            ts[z] = None
+        if ts[z] is None:
+            out.append(f"{z}: road file has no readable OSM snapshot timestamp ({s!r})")
+    dated = [t for t in ts.values() if t]
+    if len(dated) > 1:
+        spread = (max(dated) - min(dated)).total_seconds() / 86400
+        if spread > max_spread_days:
+            out.append(f"zone snapshots are {spread:.0f} days apart (limit {max_spread_days:g}): "
+                       + ", ".join(f"{z} {s}" for z, s in snapshots.items() if s))
+    return out
+
+
+def main(argv: list[str], out_dir: Path | None = None) -> None:
+    """Build every active zone into data/network/, or only the named zones into
+    data/network/partial/. A partial build never replaces the full outputs, which
+    load_pg reads, so building one zone cannot drop the others from PostGIS.
+    """
     rules = load_rules(RULES_DIR / "open-v0.1.yaml")
+    try:
+        todo = select_zones(rules, argv)
+    except ValueError as ex:
+        sys.exit(str(ex))
+    if not todo:
+        sys.exit("no active zones in the rules file; nothing built")
+    partial = set(todo) != set(zones(rules))
+    full_dir = out_dir or OUT_DIR
+    dest = full_dir / "partial" if partial else full_dir
     all_links: list[Link] = []
     snapshots: dict[str, str | None] = {}
     stats: dict[str, dict[str, Any]] = {}
-    for z, cfg in zones(rules).items():
-        if argv and z not in argv:
-            continue
+    for z, cfg in todo.items():
         src = ROOT / cfg["roads"]
         if not src.exists():
             sys.exit(f"{z}: {src.relative_to(ROOT)} missing; run python -m rams.network.osm first")
         d = json.loads(src.read_text())
         snapshots[z] = d.get("osm3s", {}).get("timestamp_osm_base")
         st = BuildStats()
-        all_links.extend(links_from_overpass(d["elements"], z, cfg["bbox"], rules, st))
+        zone_links = links_from_overpass(d["elements"], z, cfg["bbox"], rules, st)
+        if not zone_links:
+            sys.exit(f"{z}: no links built from {src.relative_to(ROOT)} ({st.ways_in} ways in); outputs not written")
+        all_links.extend(zone_links)
         stats[z] = {"ways_in": st.ways_in, "chains": st.extra.get("chains", 0), "ways_wrong_class": st.ways_wrong_class,
                     "pieces_dropped_short": st.pieces_dropped_short,
                     "km_dropped_short": round(st.km_dropped_short, 3),
                     "source_sha256": hashlib.sha256(src.read_bytes()).hexdigest()[:16]}
+    for w in snapshot_warnings(snapshots, float(rules.data["network"]["max_snapshot_age_days"])):
+        print("warning:", w, file=sys.stderr)
     ids = [l.link_id for l in all_links]
     if len(ids) != len(set(ids)):
         sys.exit("duplicate link_id: hash collision or repeated way piece")
@@ -399,14 +437,17 @@ def main(argv: list[str]) -> None:
     manifest = {
         "task": "1.1", "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "crs": f"EPSG:{CRS}", "rules_version": rules.version, "rules_hash": rules.hash,
+        "zones_built": list(todo), "partial": partial,
         "osm_snapshot": snapshots, "inputs": stats,
         "counts": {"links": len(all_links), "sections": len(secs), "stations": len(stas)},
         **summarise(all_links, secs, stas),
     }
-    write_outputs(OUT_DIR, all_links, secs, stas, manifest)
-    print(json.dumps(manifest["counts"]), "->", OUT_DIR.relative_to(ROOT))
+    write_outputs(dest, all_links, secs, stas, manifest)
+    print(json.dumps(manifest["counts"]), "->", dest)
     for z, v in manifest["zones"].items():
         print(f"  {z}: {v['links']} links, {v['km']} km, {v['sections']} sections, {v['stations']} stations")
+    if partial:
+        print(f"partial build ({', '.join(todo)}): {full_dir} is unchanged; load_pg does not load partial builds")
 
 
 if __name__ == "__main__":

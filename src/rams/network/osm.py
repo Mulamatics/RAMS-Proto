@@ -13,6 +13,10 @@ is used, so the builder reads one format.
   every zone, and no dependence on a busy public server.
 - overpass: per-zone bbox query; fallback only. Public servers are often at capacity
   and mirrors can lag by months (D1 came back with a July 2026 snapshot on 10 Dec).
+  A reply is used only if it has no runtime-error `remark` (a timeout still returns
+  HTTP 200 with partial data) and its snapshot is within network.max_snapshot_age_days.
+
+Zone names must be active zones in the rules file; any other name is an error.
 
 A way is kept if its own bounding box overlaps the zone box (the builder clips it).
 Road classes come from network.road_classes_network. Generic User-Agent only.
@@ -22,11 +26,12 @@ from __future__ import annotations
 import json
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import requests
 
-from rams.rules import RULES_DIR, load_rules, zones
+from rams.rules import RULES_DIR, load_rules, select_zones
 
 ROOT = RULES_DIR.parent
 ENDPOINTS = [
@@ -47,21 +52,62 @@ def query(bbox: list[float], classes: list[str]) -> str:
     )
 
 
-def fetch_overpass(bbox: list[float], classes: list[str], out: Path, tries: int = 3) -> int:
+def _snapshot_age_days(snap: str, now: datetime | None = None) -> float:
+    ts = datetime.fromisoformat(snap.replace("Z", "+00:00"))
+    return ((now or datetime.now(timezone.utc)) - ts).total_seconds() / 86400
+
+
+def check_overpass(body: str, max_age_days: float, now: datetime | None = None) -> dict:
+    """Parse an Overpass reply; raise ValueError unless it is complete and recent.
+
+    HTTP 200 is not enough: on a timeout or out-of-memory error Overpass still
+    answers 200 with a partial element list and a top-level `remark` such as
+    "runtime error: Query timed out ...". Mirrors can also serve a snapshot that
+    is months old.
+    """
+    try:
+        d = json.loads(body)
+    except ValueError:
+        raise ValueError("reply is not JSON") from None
+    if not isinstance(d, dict) or not isinstance(d.get("elements"), list):
+        raise ValueError("reply has no element list")
+    remark = str(d.get("remark") or "")
+    if "error" in remark.lower():
+        raise ValueError(f"incomplete result: {remark[:200]}")
+    snap = (d.get("osm3s") or {}).get("timestamp_osm_base")
+    if not snap:
+        raise ValueError("reply has no osm3s.timestamp_osm_base")
+    age = _snapshot_age_days(snap, now)
+    if age > max_age_days:
+        raise ValueError(f"stale snapshot {snap} ({age:.0f} days old, limit {max_age_days:g})")
+    return d
+
+
+def fetch_overpass(bbox: list[float], classes: list[str], out: Path, max_age_days: float,
+                   tries: int = 3, pause_s: float = 20) -> tuple[int, str]:
+    """Try each endpoint in turn; write `out` only from a reply that passes check_overpass.
+    Returns (number of ways, snapshot timestamp)."""
     q = query(bbox, classes)
     for url in ENDPOINTS * tries:
         try:
             r = requests.post(url, data={"data": q}, headers={"User-Agent": "osm-road-network/0.1"}, timeout=240)
         except requests.RequestException as ex:
             print(url, "error", type(ex).__name__, file=sys.stderr)
-            time.sleep(20)
+            time.sleep(pause_s)
             continue
-        if r.status_code == 200 and r.text.lstrip().startswith("{"):
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_text(r.text)
-            return len(r.json()["elements"])
-        print(url, r.status_code, file=sys.stderr)
-        time.sleep(20)
+        if r.status_code != 200:
+            print(url, r.status_code, file=sys.stderr)
+            time.sleep(pause_s)
+            continue
+        try:
+            d = check_overpass(r.text, max_age_days)
+        except ValueError as ex:
+            print(url, "rejected:", ex, file=sys.stderr)
+            time.sleep(pause_s)
+            continue
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(r.text)
+        return len(d["elements"]), d["osm3s"]["timestamp_osm_base"]
     raise RuntimeError(f"all Overpass endpoints failed for {bbox}")
 
 
@@ -102,14 +148,19 @@ def main(argv: list[str]) -> None:
     net = rules.data["network"]
     source = net["source"]
     if argv[:1] == ["--source"]:
+        if len(argv) < 2:
+            sys.exit("--source needs a value: geofabrik or overpass")
         source, argv = argv[1], argv[2:]
     classes = net["road_classes_network"]
-    todo = {z: cfg for z, cfg in zones(rules).items() if not argv or z in argv}
+    max_age = float(net["max_snapshot_age_days"])
+    try:
+        todo = select_zones(rules, argv)
+    except ValueError as ex:
+        sys.exit(str(ex))
     if source == "overpass":
         for z, cfg in todo.items():
             out = ROOT / cfg["roads"]
-            n = fetch_overpass(cfg["bbox"], classes, out)
-            snap = json.loads(out.read_text()).get("osm3s", {}).get("timestamp_osm_base")
+            n, snap = fetch_overpass(cfg["bbox"], classes, out, max_age)
             print(f"{z}: {n} ways, OSM snapshot {snap} -> {out.relative_to(ROOT)}")
         return
     if source != "geofabrik":
@@ -118,6 +169,12 @@ def main(argv: list[str]) -> None:
     if not pbf.exists():
         sys.exit(f"{pbf.relative_to(ROOT)} missing. Download {net['geofabrik']['url']} (and .md5) there first.")
     ways, snap = extract_geofabrik(pbf, {z: cfg["bbox"] for z, cfg in todo.items()}, classes)
+    # a local extract the user chose is only warned about, not refused
+    if not snap:
+        print(f"warning: {pbf.name} has no replication timestamp; snapshot date unknown", file=sys.stderr)
+    elif (age := _snapshot_age_days(snap)) > max_age:
+        print(f"warning: {pbf.name} snapshot {snap} is {age:.0f} days old (limit {max_age:g}); "
+              f"download a fresh extract if this is not intended", file=sys.stderr)
     for z, cfg in todo.items():
         out = ROOT / cfg["roads"]
         out.parent.mkdir(parents=True, exist_ok=True)
