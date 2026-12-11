@@ -213,7 +213,7 @@ All figures are [Guessing].
 | 1.4 | Asset layer from Mapillary map features (signs, lights, manholes) | TL | 0.5 d | 0.1 |
 | 1.5 | `rams-pavement-analyst` drafts the labelling guide; the engineer reviews and signs it off | PA, Engineer | agent 0.5 d; engineer 0.5 d | n/a |
 | 1.6 | Pick the first 800 frames (40% likely damage, 30% random, 30% worst corridors). The agent pre-labels them; you or a part-time helper correct them in CVAT | AN, YOU | agent 0.5 d; human 1–2 d | 1.2, 1.5 |
-| 1.7 | Train the first model (RF-DETR segmentation) on RDD India. Get the hold-out sanity score (V2) | ML | 2 d | 0.4 |
+| 1.7 | Train the first model on RDD India: an RF-DETR **detection** model, because RDD has boxes only (main plan Section 7.2). Get the hold-out sanity score (V2). Optional: SAM 2.1 masks for potholes only, checked by a person | ML | 2 d | 0.4 |
 | 1.8 | Test a metric ground plane from Mapillary's 3D data on 10 sequences. Decide the area method (main plan Section 7.6) | ML | 1 d | 1.2 |
 | 1.9 | Front-end skeleton: coverage screen on PMTiles, Mapillary attribution and the "Prototype" watermark | TL | 1 d | 1.1 |
 
@@ -302,8 +302,8 @@ All figures are [Guessing].
 
 | # | Task | Owner | Effort | Depends on |
 |---|---|---|---|---|
-| 3.1 | Training labels reach 1,500–2,500 frames (agent pre-labels plus human correction; 10% double-checked). **About 300 test frames are labelled by humans only** | AN, YOU | agent 1 d; human 2–3 d | 1.6 |
-| 3.2 | Fine-tune model v1 on Delhi labels; calibrate confidence scores | ML | 1.5 d | 3.1 |
+| 3.1 | Training labels reach 1,500–2,500 frames: object polygons plus coarse area polygons (main plan Section 7.3). Agent pre-labels plus human correction; 10% double-checked. **About 300 test frames are labelled by humans only** | AN, YOU | agent 1 d; human 2–3 d | 1.6 |
+| 3.2 | Model v1 on Delhi labels: fine-tune Model A (RF-DETR segmentation) and train Model B (DINOv2 area model, EoMT against the DPT baseline). Calibrate confidence scores (main plan Section 7.4) | ML | 2.5 d | 3.1 |
 | 3.3 | Sentinel-2 bare-soil layer and ESA WorldCover base layer | TL | 1 d | 1.1 |
 | 3.4 | Digitise the CAQM-flagged stretches, with source links | TL | 0.5 d | n/a |
 | 3.5 | DPI-open ranking, with a test that more dust can never lower the score | TL | 0.5 d | 3.3, 3.4 |
@@ -464,7 +464,8 @@ These phases depend on CRRI's response. Durations are [Guessing].
 | Dependency | Needed by | Blocking? | Fallback |
 |---|---|---|---|
 | Mapillary reply on Section 12 | P5 | Not for a private demo | Keep it private as an evaluation; store no images |
-| RDD2022 licence reply | P5 | Not for a research prototype; yes for commercial use | Rely more on our own Delhi labels |
+| RDD2022 licence reply | P5 | Not for a research prototype; yes for commercial use | Release only the model lineage trained on our own Delhi labels (main plan Section 7.2) |
+| Roboflow statement on RF-DETR's Objects365 pretraining | Before any commercial use | Not for a research prototype | A model trained only on our data (main plan Section 7.4) |
 | Pavement engineer available (2–3 days) | P1–P4 | **Yes** | Ask the CRRI scientist to sign off too; book a backup engineer in P0 |
 | Raters on Jan 4–6 | P4 | **Yes** | A paid third rater; the portal works at any time |
 | CRRI scientist as rater | P4 | No | Another engineer; CRRI is invited to rate later |
