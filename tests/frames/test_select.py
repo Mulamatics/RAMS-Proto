@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from rams.mapillary.select import (adiff, convergence, eligible, grade_of, observe_pairs, pair_along_m, rank_sequences,
+from rams.mapillary.select import (add_motion, adiff, convergence, eligible, grade_of, observe_pairs, pair_along_m, rank_sequences,
                                    sun_elevation, thin)
 from rams.rules import RULES_DIR, load_rules
 
@@ -53,7 +53,8 @@ def test_observe_pairs():
     # one station at the origin, travel bearing 0 (north); images south of it
     sta = pd.DataFrame({"x": [0.0], "y": [0.0], "bearing_deg": [0.0]})
     im = images(x=[0, 0, 0, 0, 0, 6, 0], y=[-10, -2, -20, -10, -10, -10, -10],
-                compass_grid=[5, 0, 0, 180, 0, 0, np.nan], is_pano=[False] * 6 + [True])
+                compass_grid=[5, 0, 0, 180, 0, 0, np.nan], is_pano=[False] * 6 + [True],
+                motion_grid=[0.0] * 7)
     pairs = observe_pairs(sta, im, np.ones(len(im), bool), C)
     # 0: 10 m behind, heading 5 deg off -> yes; 1: too close; 2: too far; 3: facing back; 4: dead behind -> yes;
     # 5: station 31 deg off the camera axis -> no; 6: 360, heading = travel -> yes
@@ -102,3 +103,27 @@ def test_pair_along_m_before_link_start():
     assert pair_along_m(97.5, 0.0, 97.5, 180.0, False, 0.0, 108.0) == pytest.approx(108.0)
     # a sideways offset does not change the along position
     assert pair_along_m(50.0, 0.0, 50.0, 0.0, True, 3.0, 40.0) == pytest.approx(40.0)
+
+
+def test_add_motion_from_sequence_neighbours():
+    im = pd.DataFrame({"sequence_id": ["a"] * 3 + ["b"], "captured_at": [3, 1, 2, 1],
+                       "x": [0.0, 0.0, 0.0, 5.0], "y": [20.0, 0.0, 10.0, 5.0]})
+    m = add_motion(im, 2)["motion_grid"]
+    assert m.iloc[:3].tolist() == pytest.approx([0, 0, 0])      # moving north, order by time not row
+    assert np.isnan(m.iloc[3])                                   # single-image sequence
+
+
+def motion_case(motion, is_pano, oneway, compass=0.0):
+    sta = pd.DataFrame({"x": [0.0], "y": [0.0], "bearing_deg": [0.0], "oneway": [oneway]})
+    im = images(x=[0.0], y=[-10.0], compass_grid=[compass], is_pano=[is_pano], motion_grid=[motion])
+    return len(observe_pairs(sta, im, np.ones(1, bool), C)) == 1
+
+
+def test_motion_check():
+    assert motion_case(10, True, True)                 # 360, moving with the traffic
+    assert not motion_case(180, True, True)            # 360 going the other way on a one-way: other carriageway
+    assert motion_case(180, True, False)               # two-way road: the rendered view covers this direction
+    assert not motion_case(90, True, False)            # crossing
+    assert not motion_case(np.nan, True, False)        # 360 without a motion: unknown heading
+    assert motion_case(np.nan, False, True)            # perspective, stopped: compass decides
+    assert not motion_case(94, False, True)            # perspective compass 94 deg off its motion

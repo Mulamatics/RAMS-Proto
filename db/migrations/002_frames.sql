@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS mly_image (
   computed_rotation double precision[],         -- angle-axis, world (ENU) -> camera
   camera_parameters double precision[],
   sun_elevation_deg real,
+  motion_grid       real,                       -- vehicle direction from sequence neighbours, grid north
   eligible          boolean NOT NULL,           -- Appendix B eligibility at the selection asof date
   geom              geometry(Point, 32643) NOT NULL
 );
@@ -47,6 +48,8 @@ CREATE TABLE IF NOT EXISTS frame_pick (
   rules_hash   text NOT NULL,
   PRIMARY KEY (section_id, direction, rank)
 );
+
+ALTER TABLE mly_image ADD COLUMN IF NOT EXISTS motion_grid real;   -- added by task 1.3
 
 CREATE INDEX IF NOT EXISTS mly_image_geom_gix ON mly_image USING gist (geom);
 CREATE INDEX IF NOT EXISTS mly_image_seq_ix   ON mly_image (sequence_id);

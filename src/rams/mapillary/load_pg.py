@@ -25,13 +25,13 @@ def main() -> None:
                       "image_id text, sequence_id text, captured_at bigint, camera_type text, is_pano boolean, make text, "
                       "model text, quality_score real, compass_true real, width int, height int, computed_rotation text, "
                       "camera_parameters text, x double precision, y double precision, compass_grid real, age_months real, "
-                      "sun_deg real, eligible boolean",
+                      "sun_deg real, motion_grid real, eligible boolean",
                       OUT_DIR / "mly_image.csv.gz",
-                      "INSERT INTO mly_image SELECT image_id, sequence_id, to_timestamp(captured_at / 1000.0), camera_type, "
+                      "INSERT INTO mly_image (image_id, sequence_id, captured_at, camera_type, make, model, quality_score, is_pano, compass, compass_grid, width, height, computed_rotation, camera_parameters, sun_elevation_deg, eligible, geom, motion_grid) SELECT image_id, sequence_id, to_timestamp(captured_at / 1000.0), camera_type, "
                       "make, model, quality_score, is_pano, compass_true, compass_grid, width, height, "
                       "translate(nullif(computed_rotation, ''), '[]', '{{}}')::double precision[], "
                       "translate(nullif(camera_parameters, ''), '[]', '{{}}')::double precision[], "
-                      "sun_deg, eligible, ST_SetSRID(ST_MakePoint(x, y), 32643) FROM {stg}")
+                      "sun_deg, eligible, ST_SetSRID(ST_MakePoint(x, y), 32643), motion_grid FROM {stg}")
         n_cov = _copy(cur, "coverage",
                       "section_id text, direction text, n_stations int, n_observed int, observed_fraction real, "
                       "newest_capture date, median_capture_age_days real, n_images int, n_sequences int, grade text",
