@@ -119,6 +119,24 @@ def load_images(paths: list[Path], asof_ms: float) -> pd.DataFrame:
     return df
 
 
+def add_motion(im: pd.DataFrame, min_step_m: float) -> pd.DataFrame:
+    """Direction the vehicle was moving (grid bearing, deg) from the previous and next image of its sequence.
+
+    NaN when the sequence has one image or the vehicle moved less than `min_step_m`
+    between its neighbours (stopped). A 360-degree image's compass angle is not its
+    direction of travel (it differs by 88 deg median in our frames), so this is the
+    only heading a 360 image has.
+    """
+    o = im.sort_values(["sequence_id", "captured_at"])
+    g = o.groupby("sequence_id", sort=False)
+    px, py = g["x"].shift(1).fillna(o["x"]), g["y"].shift(1).fillna(o["y"])
+    nx, ny = g["x"].shift(-1).fillna(o["x"]), g["y"].shift(-1).fillna(o["y"])
+    dx, dy = nx - px, ny - py
+    brg = (np.degrees(np.arctan2(dx, dy)) % 360).where(np.hypot(dx, dy) >= min_step_m)
+    im["motion_grid"] = brg.reindex(im.index)
+    return im
+
+
 def eligible(im: pd.DataFrame, C: dict) -> np.ndarray:
     ok = (im["age_months"] >= 0) & (im["age_months"] <= C["max_age_months"])
     ok &= im["sun_deg"] >= C["daylight_sun_elevation_min_deg"]
@@ -135,15 +153,27 @@ def load_network(classes: list[str]):
     secs = secs[secs["link_id"].isin(links["link_id"])].reset_index(drop=True)
     sta = pd.read_csv(NET_DIR / "stations.csv.gz")
     sta = sta[sta["section_id"].isin(secs["section_id"])].reset_index(drop=True)
+    one = secs[["section_id", "link_id"]].merge(links[["link_id", "oneway"]]).set_index("section_id")["oneway"]
+    sta["oneway"] = one.reindex(sta["section_id"]).to_numpy().astype(bool)
     return links, secs, sta
 
 
 # ---------------------------------------------------------------- observe
 def observe_pairs(sta: pd.DataFrame, im: pd.DataFrame, elig: np.ndarray, C: dict) -> pd.DataFrame:
-    """All (station, image) pairs that pass the Appendix B observe test."""
+    """All (station, image) pairs that pass the Appendix B observe test, plus the motion check.
+
+    Motion check (task 1.3 finding): a 360 image counts only if its vehicle moved
+    along the direction of travel (within `pano_motion_tolerance_deg`), or either
+    way on a two-way link; on a one-way carriageway a vehicle going the other way
+    is on the other carriageway. A perspective image whose compass disagrees with
+    its motion by more than `compass_motion_max_deg` is dropped (unreliable
+    compass); without a motion (stopped) it is kept.
+    """
     idx = np.flatnonzero(elig)
     ix, iy = im["x"].to_numpy()[idx], im["y"].to_numpy()[idx]
     icomp, ipano = im["compass_grid"].to_numpy()[idx], im["is_pano"].to_numpy()[idx]
+    imot = im["motion_grid"].to_numpy()[idx] if "motion_grid" in im else np.full(len(idx), np.nan)
+    sone = sta["oneway"].to_numpy() if "oneway" in sta else np.ones(len(sta), bool)
     tree = cKDTree(np.c_[ix, iy])
     lo, hi = C["image_behind_station_m"]
     sx, sy, sb = sta["x"].to_numpy(), sta["y"].to_numpy(), sta["bearing_deg"].to_numpy()
@@ -162,6 +192,13 @@ def observe_pairs(sta: pd.DataFrame, im: pd.DataFrame, elig: np.ndarray, C: dict
         heading = np.where(ipano[j], sb[s], icomp[j])
         good = (d >= lo) & (adiff(heading, sb[s]) <= C["heading_tolerance_deg"]) \
             & (adiff(az, heading) <= C["view_half_angle_deg"])
+        mot = imot[j]
+        with np.errstate(invalid="ignore"):
+            along = adiff(mot, sb[s]) <= C["pano_motion_tolerance_deg"]
+            back = adiff(mot, (sb[s] + 180) % 360) <= C["pano_motion_tolerance_deg"]
+            pano_ok = along | (back & ~sone[s])                       # NaN motion -> False
+            persp_ok = np.isnan(mot) | (adiff(icomp[j], mot) <= C["compass_motion_max_deg"])
+        good &= np.where(ipano[j], pano_ok, persp_ok)
         out_s.append(s[good]); out_i.append(idx[j[good]])
     return pd.DataFrame({"st": np.concatenate(out_s) if out_s else np.empty(0, int),
                          "img": np.concatenate(out_i) if out_i else np.empty(0, int)})
@@ -343,7 +380,7 @@ def run(rules: Rules) -> dict:
     missing = [str(p) for p in paths if not p.exists()]
     if missing:
         sys.exit(f"missing image metadata (run python -m rams.mapillary.ingest): {missing}")
-    im = load_images(paths, asof_ms)
+    im = add_motion(load_images(paths, asof_ms), C["motion_min_step_m"])
     elig = eligible(im, C)
     links, secs, sta = load_network(C[F["road_classes"]])
     pairs = observe_pairs(sta, im, elig, C)

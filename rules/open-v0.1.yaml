@@ -14,6 +14,10 @@ coverage:
   image_behind_station_m: [3, 15]
   heading_tolerance_deg: 30
   view_half_angle_deg: 25
+  # motion check (task 1.3): the vehicle's direction from its sequence neighbours
+  motion_min_step_m: 2              # [guess] neighbours closer than this = stopped, no motion
+  pano_motion_tolerance_deg: 30     # [guess] 360 image: motion within this of travel (either way on two-way links)
+  compass_motion_max_deg: 45        # [guess] perspective image: compass within this of motion
   quality_score_min: 0.5
   null_quality_eligible: false      # plan: "empty and passed by a person"; no person pass yet
   max_age_months: 24
@@ -82,3 +86,16 @@ frame_selection:
     size_px: 1024                   # [guess] output view size
     views: [along, against]
   thumb_field: thumb_2048_url
+
+# Task 1.3: image-to-road match check (Gate G1: >= 95% of 100 hand-checked images
+# on the right road and direction). Half the sample is random (estimates the rate),
+# half is drawn from hard cases (finds failure modes). Values marked [guess] are mine.
+match_check:
+  n: 100
+  random_share: 0.5                 # [guess]
+  seed: 20261211
+  hard_other_road_within_m: 5       # [guess] another link this close to the image = hard case (median is 8.8 m: twin carriageways)
+  hard_junction_within_m: 15        # [guess] image this close to a link end = hard case
+  max_per_sequence: 3               # [guess] spread the sample over drives
+  pass_share: 0.95                  # G1
+  on_fail_heading_tolerance_deg: 20 # phase plan: tighten 30 -> 20 if G1 fails
