@@ -14,20 +14,18 @@ from shapely.geometry import LineString, box
 from shapely.ops import transform
 
 ROOT = Path(__file__).resolve().parents[2]
-RULES = yaml.safe_load((ROOT / "rules/open-v0.1.yaml").read_text())
+sys.path.insert(0, str(ROOT / "src"))
+from rams.rules import load_rules, zones as _zones
+_R = load_rules(ROOT / "rules/open-v0.1.yaml")
+RULES = _R.data
 C, G = RULES["coverage"], RULES["grade"]
 OUT = ROOT / "audit/coverage/out"; OUT.mkdir(exist_ok=True, parents=True)
-ASOF = datetime(2026, 12, 8, tzinfo=timezone.utc)   # audit date
+ASOF = datetime.fromisoformat(RULES["audit"]["asof"]).replace(tzinfo=timezone.utc)   # from rules file
 TO_M = Transformer.from_crs(4326, 32643, always_xy=True).transform
 
-# zone id -> (bbox W,S,E,N, road source)
-DELHI = ROOT / "data/raw/osm_delhi_highways.json"
-ZONES = {
-    "D1": ((77.17, 28.57, 77.26, 28.64), DELHI),
-    "D2": ((77.18, 28.50, 77.28, 28.57), DELHI),
-    "D3-Gurugram": ((77.00, 28.40, 77.10, 28.50), ROOT / "data/raw/osm_d3/gurugram.json"),
-    "D3-Noida": ((77.30, 28.50, 77.42, 28.62), ROOT / "data/raw/osm_d3/noida.json"),
-}
+# zone id -> (bbox W,S,E,N, road source); all from the rules file (zones:), including inactive Noida.
+# audit_roads, not roads: the audit keeps its G0 Overpass inputs; roads is the task 1.1 network build input.
+ZONES = {z: (tuple(v["bbox"]), ROOT / v["audit_roads"]) for z, v in _zones(_R, active_only=False).items()}
 
 def months_ago(ms):
     d = ASOF - datetime.fromtimestamp(ms / 1000, tz=timezone.utc)

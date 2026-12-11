@@ -233,3 +233,5 @@ python audit/coverage/crawl_mapillary.py D1 77.17 28.57 77.26 28.64 data/raw/map
 python audit/coverage/fetch_roads_d3.py 77.00 28.40 77.10 28.50 data/raw/osm_d3/gurugram.json      # and Noida
 python audit/coverage/grade.py && python audit/coverage/summarise.py && python audit/coverage/sensitivity.py
 ```
+
+`grade.py` takes each zone's box and road file from `rules/open-v0.1.yaml` (`zones.<zone>.bbox` and `zones.<zone>.audit_roads`): `data/raw/osm_delhi_highways.json` for D1 and D2, `data/raw/osm_d3/{gurugram,noida}.json` for D3. These are the files written above, not the task 1.1 network inputs (`zones.<zone>.roads`). Checked on 2026-12-11: a re-run reproduces these results row for row.

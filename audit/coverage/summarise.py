@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "audit/coverage/out"
 C = yaml.safe_load((ROOT / "rules/open-v0.1.yaml").read_text())["coverage"]
 MAIN = set(C["road_classes_main"])
-ZONES = ["D1", "D2", "D3-Gurugram", "D3-Noida"]
+ZONES = list(yaml.safe_load((ROOT / "rules/open-v0.1.yaml").read_text())["zones"])  # incl. inactive Noida (audit record)
 D = {z: pickle.load(open(OUT / f"{z}.pkl", "rb")) for z in ZONES}
 res = {}
 

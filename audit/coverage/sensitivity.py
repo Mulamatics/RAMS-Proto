@@ -12,7 +12,7 @@ variants = [
     ("no daylight test + 36 months", {"daylight_sun_elevation_min_deg": -90, "max_age_months": 36}),
 ]
 lines = ["| Zone | variant | A | B | A+B km |", "|---|---|---|---|---|"]
-for z in ["D1", "D2", "D3-Gurugram", "D3-Noida"]:
+for z in g.ZONES:
     bbox, roads = g.ZONES[z]
     im = g.load_images(z); secs = [s for s in g.sections(g.load_ways(roads, bbox)) if s["hw"] in MAIN]
     for name, ov in variants:
