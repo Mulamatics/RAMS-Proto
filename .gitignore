@@ -11,6 +11,7 @@ data/cache/
 data/**/cache/
 data/downloads/
 data/network/
+data/frames/
 *.parquet
 *.feather
 *.sqlite

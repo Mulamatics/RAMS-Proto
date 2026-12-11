@@ -9,6 +9,7 @@ dependencies = ["pyyaml>=6", "numpy>=1.26", "shapely>=2.0", "pyproj>=3.6", "requ
 dev = ["pytest>=8"]
 db = ["psycopg[binary]>=3.1"]
 osm = ["osmium>=3.7"]
+frames = ["scipy>=1.11", "pillow>=10", "pandas>=2.2"]
 
 [build-system]
 requires = ["setuptools>=68"]
