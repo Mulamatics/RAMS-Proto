@@ -2,7 +2,7 @@
 title: "RAMS Prototype: Complete Build Plan"
 subtitle: "A six-week plan to build a working urban Road Asset Management System for one NCR zone"
 author: "Mulamatics"
-date: "7 December 2026 (working draft)"
+date: "7 December 2026 (working draft; AI model sections revised 11 December 2026)"
 ---
 
 # How to read this
@@ -176,9 +176,14 @@ Applied to the urban parameters, our arithmetic shows two problems:
 ## 3.4 The model licence matters for a government product
 
 - **Ultralytics YOLO is AGPL-3.0.** Ultralytics says internal tools and commercial services need its Enterprise licence [Certain].
-- **RF-DETR's code and its Nano to Large weights are Apache-2.0.** The XL and 2XL weights use Roboflow's own model licence [Certain, from Roboflow; sources differ slightly on the larger sizes].
+- **RF-DETR's code and every segmentation size from Nano to 2XL are Apache-2.0**, since release 1.4.1 (30 January 2026). Only some detection sizes (Atto, Femto, Pico, XL, 2XL) and the `rfdetr[plus]` extra use Roboflow's own Platform Model License [Certain, checked 11 Dec 2026].
+- **One residual risk:** RF-DETR-Seg was pretrained on Objects365, whose terms say "academic purpose only". A written statement from Roboflow is being sought (open-data plan Section 16.2).
 
-**Design consequence:** RF-DETR Small or Medium. No Ultralytics code in the product.
+**Design consequence (revised 11 December 2026):**
+
+- **Objects:** RF-DETR segmentation, Large to 2XL, for potholes, patches, edge breaks, debris and point assets.
+- **Areas:** a DINOv2-based semantic model for road surface, cracked area, ravelling and dust (open-data plan Section 3.13).
+- No Ultralytics code in the product.
 
 ## 3.5 Data licences need a register
 
@@ -363,8 +368,8 @@ Object storage: raw video (restricted, deleted after 30 days),
 | GoPro telemetry | gopro/gpmf-parser | Apache-2.0 [Certain] | Reads GPS and IMU from the video file |
 | Frame extraction | FFmpeg (command line) | LGPL/GPL | Used as a tool, not linked |
 | Blurring | EgoBlur (faces, number plates) | Apache-2.0 [Certain] | Reports over 90% recall on benchmarks [Certain]; we spot-check |
-| Detection and masks | RF-DETR Small or Medium, segmentation variant | Apache-2.0 [Certain] | XL and 2XL not used |
-| Road-surface segmentation | A small model with a permissive licence, such as torchvision DeepLabV3 | BSD-3 [Likely] | Avoid models trained on research-only data in the shipped product |
+| Detection and masks (objects) | RF-DETR segmentation, Large to 2XL; the `rfdetr` package without the `[plus]` extra | Apache-2.0 [Certain] | Seg-Max and `rfdetr[plus]` not used |
+| Road surface and cracked area | EoMT, or a DPT head, on a DINOv2 backbone, trained on our own labels | MIT / Apache-2.0 [Certain] | Never start from Cityscapes, ADE20K or Mapillary Vistas checkpoints: their data is non-commercial |
 | Labelling | CVAT, self-hosted, with assisted polygons | MIT [Certain] | |
 | Field audit | ODK Collect + ODK Central | Apache-2.0 [Certain for Central] | Offline forms on Android |
 | Data API | FastAPI | MIT [Certain] | |
@@ -408,7 +413,7 @@ Object storage: raw video (restricted, deleted after 30 days),
 | 2. Sync and sample | Read GoPro GPS and phone motion data; align both on GPS time. Take one frame **every 3 m of travel**, not every few seconds. Skip frames below 5 km/h so that queues do not create duplicates |
 | 3. Blur | Run EgoBlur on every frame we keep for display. Delete raw video 30 days after its outputs are checked [Guessing on retention] |
 | 4. Map match | Valhalla matches each GPS point to an OpenStreetMap way. We then project the point onto our link geometry to get link ID, distance, heading and a confidence score. Low-confidence points are rejected and their sections flagged |
-| 5. Detect | RF-DETR finds distress, dust, debris and point assets in the road part of each frame. Segmentation marks paved road, unpaved soil, footpath, vegetation and loose dust |
+| 5. Detect | RF-DETR finds potholes, patches, edge breaks, debris and point assets in the road part of each frame. A second, DINOv2-based model marks areas: paved road, unpaved soil, footpath, vegetation, loose dust, ravelling and cracked area |
 | 6. Project and de-duplicate | A calibrated camera-to-road transform turns each detection into a footprint in metres on the road. We use only the zone 3–15 m ahead [Guessing]. Footprints of the same defect seen in several frames are merged into one defect |
 | 7. Aggregate | For each section: area of each distress divided by the observed paved area, giving %; pothole count; share of length with unpaved edge; area of loose dust; count of debris sites; share of the section observed |
 | 8. Indices and rules | IRC rating, URCI, ride class, DPI, treatment, cost and priority. Each result carries the hash of the rule version used |
@@ -553,7 +558,11 @@ Calibrate once per mounting, and re-check before each scan.
 
 - **Content:** a two-page guide with example photos for each class, tied to the IRC:82 Section 7 definitions. Written in Week 0 by the pavement advisor and the ML engineer.
 - **Polygons:** used for classes measured by area (pothole, alligator, patch, edge break, dust, debris).
-- **Boxes:** used for linear cracks and point assets.
+- **Boxes:** used for point assets.
+- **Linear cracks:** drawn as centreline polylines, not boxes. On the ground they count as length × 0.2 m.
+  - This is a project convention borrowed from China's JTG 5210-2018. IRC:82 records affected area as L × B but has no length-to-area rule (open-data plan Section 7.6).
+  - The pilot tape-measures L × B for 30–50 cracks, the way a surveyor would, to test the 0.2 m width.
+- **Camera set-up decides area accuracy:** a calibrated camera with a measured camera-to-road transform gives an exact ground projection. That matters more for IRC:82 % area than the choice of model.
 - **Confusion list:** each class lists its common look-alikes (Appendix C).
 
 ## 7.3 Data strategy
