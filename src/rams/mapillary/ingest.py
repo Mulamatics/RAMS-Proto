@@ -52,17 +52,19 @@ def split4(b):
 
 
 class Client:
-    def __init__(self, token: str, limit: int):
+    def __init__(self, token: str, limit: int, api: str = API, fields: list[str] = FIELDS, split_at: int | None = None):
         self.ses = requests.Session()
         self.ses.headers.update({"Authorization": f"OAuth {token}", "User-Agent": "rams-proto/0.1"})
         self.limit = limit
+        self.api, self.fields = api, fields
+        self.split_at = split_at or limit   # a cell with this many rows is split (map_features truncates below limit)
 
     def fetch(self, bbox):
         """Return (rows, status); status 'ok' or 'toobig'. Backs off on 429/5xx."""
-        params = {"bbox": ",".join(f"{v:.6f}" for v in bbox), "fields": ",".join(FIELDS), "limit": self.limit}
+        params = {"bbox": ",".join(f"{v:.6f}" for v in bbox), "fields": ",".join(self.fields), "limit": self.limit}
         for attempt in range(8):
             try:
-                r = self.ses.get(API, params=params, timeout=90)
+                r = self.ses.get(self.api, params=params, timeout=90)
             except requests.RequestException:
                 time.sleep(2 ** attempt)
                 continue
@@ -78,9 +80,9 @@ class Client:
         raise RuntimeError(f"giving up on {bbox}")
 
 
-def crawl(bbox, client: Client, max_area: float, min_cell: float):
+def crawl(bbox, client: Client, max_area: float, min_cell: float, start_cell: float = START_CELL_DEG):
     q: queue.Queue = queue.Queue()
-    for c in grid(bbox, START_CELL_DEG):
+    for c in grid(bbox, start_cell):
         q.put(c)
     seen: dict[str, dict] = {}
     stats = {"calls": 0, "splits": 0, "capped_at_min": 0}
@@ -99,7 +101,7 @@ def crawl(bbox, client: Client, max_area: float, min_cell: float):
             except BaseException as e:  # stop everyone; re-raised below
                 errors.append(e)
                 return
-            full = st == "toobig" or len(rows) >= client.limit
+            full = st == "toobig" or len(rows) >= client.split_at
             with lock:
                 stats["calls"] += 1
                 if full and (b[2] - b[0]) > min_cell:

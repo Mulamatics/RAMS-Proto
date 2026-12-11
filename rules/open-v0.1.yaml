@@ -99,3 +99,30 @@ match_check:
   max_per_sequence: 3               # [guess] spread the sample over drives
   pass_share: 0.95                  # G1
   on_fail_heading_tolerance_deg: 20 # phase plan: tighten 30 -> 20 if G1 fails
+
+# Task 1.4: asset layer from Mapillary map features (main plan Sections 3.4 and 5.4,
+# table mly_feature). Mapillary's own detections, so no model of ours. Values marked
+# [guess] are mine. Patterns are shell-style matches on object_value.
+assets:
+  asof: "2026-12-12"                # date last_seen age is measured from
+  api: https://graph.mapillary.com/map_features
+  fields: [id, object_value, object_type, geometry, first_seen_at, last_seen_at, aligned_direction]
+  # /map_features returns a partial set below result_limit on dense cells (1,825 of 4,209 on a 0.02 deg cell),
+  # so cells start small and split early. Checked against 0.00125 deg tiles (handoffs/1.4.md).
+  start_cell_deg: 0.0025            # [guess] about 250 m
+  split_at: 300                     # [guess] split a cell that returns this many rows
+  grid_offsets: [0, 0.5]            # [guess] crawl twice, the second grid shifted half a cell; keep the union
+  groups:                           # first group that matches wins
+    sign: ["regulatory--*", "warning--*", "information--*", "complementary--*",
+           "object--traffic-sign--front", "object--traffic-sign--direction-front",
+           "object--traffic-sign--temporary-front"]
+    traffic_light: ["object--traffic-light--*"]
+    street_light: ["object--street-light"]
+    manhole: ["object--manhole"]
+    catch_basin: ["object--catch-basin"]   # [guess] drain inlets; useful for drainage, not in the plan's list
+  exclude: ["*--back", "*-back"]    # [guess] the back of a sign or light is the same object seen from behind
+  classified_sign_type: trafficsign # object_type of signs Mapillary has classified (e.g. regulatory--keep-left--g1)
+  sign_dedupe_m: 3                  # [guess] an unclassified sign this close to a classified one is the same sign
+  max_offset_m: 20                  # [guess] farther than this from every section: kept, but on no section
+  road_classes: road_classes_network   # key under network: which links assets are assigned to
+  stale_after_months: 24            # [guess] same as coverage.max_age_months; last seen before this = flagged
