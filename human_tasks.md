@@ -8,7 +8,7 @@ The owner does or decides everything in this file. Agents never do these things.
 
 ## Waiting on you now
 
-- [ ] **1.3 Gate G1 hand check and corridor decision.** Open `audit/match_check/review.html` in a browser, answer the 100 images (keys 1–4), click Export CSV, then run `python -m rams.mapillary.match_check score <csv> owner`. My own pass gives 90/100 (G1 needs 95). All 10 misses are flyovers, underpasses or slip roads; on ordinary roads it is 71/71. Decide whether to leave those out of the demo (about 44.5 km of grade A/B would remain). Details: `handoffs/1.3.md`.
+- [x] **1.3 Gate G1 hand check and corridor decision.** Ticked on 2026-12-12 without the hand check; the 100 images are not answered yet. Decision: keep flyovers, underpasses and slip roads in the demo. Gate G1 still needs the hand check (95/100; the agent pass is 90/100). Details: `handoffs/1.3.md`.
 
 - [x] **1.1 Docker access on this machine.** Granted on 2026-12-11; PostGIS started and the network load ran and was checked.
 
