@@ -2,7 +2,7 @@
 title: "RAMS Open-Data Prototype: Complete Build Plan"
 subtitle: "A five-week plan to build an online Road Asset Management prototype for Delhi using only open data, with no field work"
 author: "Mulamatics"
-date: "8 December 2026 (working draft)"
+date: "8 December 2026 (working draft; AI model sections revised 11 December 2026)"
 ---
 
 # How to read this
@@ -79,7 +79,7 @@ If work starts on Wednesday 9 December 2026, the full prototype can be shown on 
 |---|---|---|
 | Street images | Mapillary only | Its terms allow AI training and client services. Google Street View is out: its platform terms ban using its content to train or test AI [Likely] |
 | Zone | Picked by a coverage check in Week 0. The starting candidate is central New Delhi plus the best-covered south Delhi corridors | The area around CRRI on Mathura Road has almost no open imagery [Certain, checked 8 Dec 2026] |
-| AI model | RF-DETR segmentation (Apache-2.0), trained first on RDD2022 India, then on our own Delhi labels | Avoids the AGPL licence of Ultralytics YOLO; segmentation gives areas, not just boxes |
+| AI model | Two models, both trained on our own Delhi labels. **Model A, RF-DETR segmentation** (Apache-2.0), finds objects: potholes, patches, debris, edge breaks. **Model B, a DINOv2-based area model** (EoMT, MIT, on an Apache-2.0 backbone), marks areas: the carriageway, cracked area, ravelling, dust, vegetation. RDD2022 India is used only in a separate research lineage until its licence is confirmed | Avoids the AGPL licence of Ultralytics YOLO. IRC:82 scores the **area of pavement affected**, and RF-DETR cannot mark areas such as the road itself, which is the denominator of every %. Section 3.13 |
 | Serving | Results computed in batches and published as static map tiles and files; a small API only for the expert portal | A static site cannot crash during a demo and costs almost nothing to run |
 | Images in the app | Never stored or re-hosted by us; shown through Mapillary's own viewer, with attribution | Keeps within Mapillary's terms (Section 3.2) |
 | Ground truth | Blind expert ratings of the same images, done remotely; optional field truth in the home city; CRRI survey-vehicle data in the pilot | The only honest options without travelling to NCR |
@@ -202,14 +202,16 @@ That is more than a 100 km zone needs.
 
 | Dataset | What it gives | Licence | Label |
 |---|---|---|---|
-| RDD2022 India subset | 9,665 images from Delhi, Gurugram and Haryana at 960×720. Labels: potholes 3,187, alligator cracks 2,021, longitudinal cracks 1,555, transverse cracks 68 | Figshare's licence field is **blank**. Copies elsewhere list CC BY or CC BY-SA. **Email the authors** | [Certain] that the field is blank |
-| RDD2020 India | 7,706 smartphone images at 720×720 | Mendeley record (check) | [Likely] |
+| RDD2022 India subset | 9,665 images from Delhi, Gurugram and Haryana at 960×720. Labels: potholes 3,187, alligator cracks 2,021, longitudinal cracks 1,555, transverse cracks 68. **Boxes only** | The sources conflict. Figshare's licence field is **blank**; the GitHub README says CC BY-SA 4.0; but the paper says the India images are the RDD2020 data, published on Mendeley under **CC BY-NC 3.0** (non-commercial). Figshare says road agencies may use the data and models trained on it. **Email the authors** | [Certain] that the sources conflict (checked 11 Dec 2026) |
+| RDD2020 India | 7,706 smartphone images at 720×720 | Mendeley: CC BY-NC 3.0 | [Certain] (checked 11 Dec 2026) |
 | BharatPotHole (iWatchRoad, NISER) | Over 7,000 dashcam frames, Odisha | Unknown | [Likely] |
 | Indian bus smartphone data (Kolkata, Bhubaneswar, Durgapur, 2017) | Accelerometer and GPS, with pothole and speed-breaker events | Mendeley (check) | [Likely]. Not used: no ride module |
 
 **Benchmark to beat:** the best entry in CRDDC 2022 reached F1 0.583 on India, against 0.770 across all countries [Certain]. India is the hardest country in that benchmark.
 
 **Leakage warning:** RDD images have no location. Splitting them at random puts near-duplicate frames on both sides, so the score comes out too high. Our main accuracy number will therefore come from **Delhi images split by sequence and by area**. RDD numbers are a sanity check only.
+
+**No clean public pixel labels:** every public pavement dataset with pixel masks (CRACK500, CrackForest, DeepCrack, GAPs, CrackSeg9k, Pothole-600) is non-commercial or has no licence at all, and most are top-down crops. Road-scene datasets with road-surface pixels (Cityscapes, ADE20K, the Mapillary Vistas research edition) are non-commercial too. **Our own Delhi masks are the only clean pixel labels** [Certain, checked 11 Dec 2026].
 
 ## 3.6 Road dust science
 
@@ -272,6 +274,42 @@ That is more than a 100 km zone needs.
   - keep the link private;
   - watermark every view with "Prototype. Visual screening from open imagery dated …";
   - do not publish agency league tables.
+
+## 3.13 AI model choice (research of 11 December 2026)
+
+The full evidence, with a source for every claim, is in `docs/research/2026-12-11_model_choice.md`.
+
+**Why RF-DETR was chosen, and what still holds:**
+
+- **Licence.** Ultralytics YOLO is AGPL-3.0 [Certain]. RF-DETR's code and **every segmentation size from Nano to 2XL** have been Apache-2.0 since release 1.4.1 (30 January 2026). Only some detection sizes and the `rfdetr[plus]` extra use Roboflow's Platform Model License [Certain].
+- **Accuracy.** On COCO, RF-DETR Seg-2XL reaches 49.9 mask AP, level with Mask2Former Swin-L (50.1). On RDD2022, RF-DETR Medium beats YOLOv8m (65.1 against 62.0 mAP@50) [Likely: one independent re-run on its own split, not the challenge test set].
+- **Small data.** Its DINOv2 backbone learns well from few labels.
+
+**What RF-DETR cannot do:**
+
+1. **Areas.** It outputs objects only. It cannot mark the carriageway (the denominator of every %), dust, ravelling or vegetation.
+2. **Thin cracks.** Cracks are the weakest class for every detector on RDD2022 (about 56 mAP@50 against 74 for potholes). The only street-level study of crack masks found the model and the annotators split crack networks differently.
+3. **RDD2022.** RDD has boxes only, so RF-DETR segmentation cannot be trained on it directly.
+
+**What IRC:82 actually measures.** IRC:82-2015 and IRC:82-2023 both record cracking as the **area of pavement affected** (L × B on the survey form), not the area of the cracks themselves. Neither gives a rule for turning a crack's length into an area [Certain, read 11 Dec 2026]. Crack-pixel area would rate every road too well: a 10 m crack 3 mm wide is 0.03 m² of pixels but 2 m² of affected area at a 0.2 m strip.
+
+**Design consequence: two models.**
+
+| Model | Classes | Why |
+|---|---|---|
+| **A. RF-DETR segmentation** (Large, then XL or 2XL) | Pothole, patch, C&D debris, edge break, point assets | Compact, countable objects; its strength |
+| **B. DINOv2 area model** (EoMT on DINOv2 ViT-B or ViT-L; DINOv2 + DPT as the baseline) | Paved and unpaved carriageway, alligator cracked area, linear-crack band, ravelling, dust, footpath or kerb, vegetation | Areas, not objects. On Cityscapes, a DINOv2-B model trained on 186 labelled frames beat a ResNet-101 trained on 1,488 (80.8 against 78.0 mIoU) [Certain] |
+
+- **Why EoMT, not "DINOv2 + Mask2Former":** Hugging Face's Mask2Former supports only Swin backbones, and the official repo has been archived since 2022. EoMT is the maintained equivalent: MIT, in Hugging Face transformers, within 0.3–0.5 mIoU of the hand-built version at ViT-L [Certain]. A bake-off on the Delhi validation split picks between EoMT and the DPT baseline.
+- **Why not one panoptic model:** every frame would need every pixel labelled. It also could not use RDD boxes, and any change to an object class would retrain the whole model and shift the denominator.
+
+**Licences of the parts:**
+
+| Use | Exclude |
+|---|---|
+| `rfdetr` without extras (Apache-2.0); DINOv2 (Apache-2.0 since August 2023); EoMT (MIT); Hugging Face transformers (Apache-2.0); SAM 2.1 (Apache-2.0) | Ultralytics YOLO (AGPL); `rfdetr[plus]` (Platform Model License); SegFormer (NVIDIA, research only); Mask2Former's released weights (CC BY-NC 4.0); DEIMv2 (non-commercial since 24 August 2026); any checkpoint trained on Cityscapes, ADE20K or Mapillary Vistas, even if tagged MIT. DINOv3 and SAM 3 use custom Meta licences with a military-use clause and terms Meta may change, so they stay out of the product |
+
+**Residual risk in the chosen model:** RF-DETR-Seg was pretrained on Objects365, whose terms say "academic purpose only". Roboflow releases the weights as Apache-2.0 but has made no public statement about this. We ask Roboflow in writing (Section 16.2) and keep a fallback trained only on our own data (Section 14).
 
 ---
 
@@ -351,7 +389,7 @@ OPEN SOURCES                           BATCH PIPELINE (Python, Docker)
 Mapillary API (images, features) ----> 1 coverage audit
 OSM / Overture (roads) --------------> 2 network + 100 m sections
 RDD2022, BharatPotHole (training) ---> 3 frame selection (fresh, good)
-Sentinel-2 L2A, WorldCover ----------> 4 inference (RF-DETR seg, GPU)
+Sentinel-2 L2A, WorldCover ----------> 4 inference (RF-DETR + DINOv2, GPU)
 CPCB / OpenAQ (air context) ---------> 5 ground projection + de-dup
 CAQM releases (dust flags) ----------> 6 section aggregates + grade
 DSR rates (costs) -------------------> 7 indices: IRC:82, URCI, DPI
@@ -373,7 +411,9 @@ ONLINE
 | Database | PostgreSQL 16 + PostGIS | PostgreSQL licence / GPL-2 (PostGIS, used as a server, not distributed) |
 | Geo processing | Python: GeoPandas, Shapely, PyProj, Rasterio | BSD / MIT style |
 | Map matching of image tracks | Valhalla Meili | MIT [Certain] |
-| Vision model | RF-DETR segmentation, Small or Medium | Apache-2.0 [Certain] |
+| Vision model A (objects) | RF-DETR segmentation, Large then XL or 2XL; the `rfdetr` package without the `[plus]` extra, version pinned | Apache-2.0 [Certain]; pretrained on Objects365, see Section 3.13 |
+| Vision model B (areas) | EoMT on a DINOv2 ViT-B or ViT-L backbone, with DINOv2 + DPT as the baseline, via Hugging Face transformers | MIT (EoMT); Apache-2.0 (DINOv2, transformers) [Certain] |
+| Labelling aid | SAM 2.1: click-assist in CVAT, and pothole masks from RDD boxes | Apache-2.0 [Certain] |
 | Labelling | CVAT | MIT |
 | Satellite data | Sentinel-2 L2A from an open STAC catalogue; ESA WorldCover | Copernicus open licence; CC BY 4.0 [Likely] |
 | Analytics and export | DuckDB, GeoParquet | MIT |
@@ -385,6 +425,8 @@ ONLINE
 | Hosting | Static files on a CDN (e.g. Cloudflare Pages + R2) plus one small VM in an Indian region for the API and database | Commercial services |
 
 **No AGPL components** anywhere: no Ultralytics YOLO, and no AGPL map servers.
+
+**No non-commercial weights either:** the excluded models and checkpoints are listed in Section 3.13. A CI check fails the build if any of them is installed or loaded, and a copy of each pinned dependency's LICENSE file is stored with the release, because licences do change (DEIMv2 became non-commercial in August 2026).
 
 ## 5.4 Data model
 
@@ -516,23 +558,33 @@ Reuse the field plan's tables: `agency`, `link`, `section`, `detection`, `defect
 
 These are visual classes only. The names map to RDD codes and IRC:82 defects.
 
-| Class | Source labels | Feeds |
-|---|---|---|
-| Pothole | RDD D40; IRC:82 potholes | IRC:82, URCI, treatments |
-| Alligator crack | RDD D20 | IRC:82 cracking, URCI |
-| Linear crack (longitudinal and transverse merged) | RDD D00 and D10 | IRC:82 cracking, URCI |
-| Ravelling or fretting | Our own labels | IRC:82 ravelling, URCI, DPI |
-| Patch | Our own labels | IRC:82 patching, URCI |
-| Edge break or broken kerb line | Our own labels | URCI, DPI (exposed soil) |
-| Visible dust or sand on the carriageway | Our own labels | DPI |
-| C&D waste or debris pile on the road or kerb | Our own labels | DPI, agency work list |
-| Road surface (segmentation) | Our own labels plus open segmentation models | Denominator for % area |
+| Class | Model | Label shape | Source labels | Feeds |
+|---|---|---|---|---|
+| Pothole | A | Polygon per pothole | RDD D40; IRC:82 potholes | IRC:82, URCI, treatments |
+| Alligator crack | B | One polygon around the whole cracked zone | RDD D20 | IRC:82 cracking, URCI |
+| Linear crack (longitudinal and transverse merged) | B | Centreline polyline, trained as a thin band | RDD D00 and D10 | IRC:82 cracking, URCI |
+| Ravelling or fretting | B | Area polygon | Our own labels | IRC:82 ravelling, URCI, DPI |
+| Patch | A | Polygon per patch | Our own labels | IRC:82 patching, URCI |
+| Edge break or broken kerb line | A | Polygon per stretch | Our own labels | URCI, DPI (exposed soil) |
+| Visible dust or sand on the carriageway | B | Area polygon | Our own labels | DPI |
+| C&D waste or debris pile on the road or kerb | A | Polygon per pile | Our own labels | DPI, agency work list |
+| Road surface: paved and unpaved carriageway, footpath or kerb, vegetation | B | Coarse area polygons, with "ignore" for unclear pixels | Our own labels only. Not open segmentation models: those are trained on non-commercial data (Section 3.5) | Denominator for % area |
+
+**Model A** is RF-DETR segmentation (objects). **Model B** is the DINOv2 area model (Section 3.13). Cracked, ravelled and dusty pixels are sub-classes of the carriageway, so they count in the denominator.
 
 Our own labels need about **600–1,000 instances per new class**. That is the main labelling effort.
 
 ## 7.2 Data and splits
 
-- **Pre-training:** RDD2022 India, plus RDD Japan and Czech for cracks if needed. India has only 68 transverse cracks, which is why linear cracks are merged.
+- **RDD2022 India:** it has boxes only, so it trains an RF-DETR **detection** model (Nano to Large) for the sanity score V2. India has only 68 transverse cracks, which is why linear cracks are merged.
+  - SAM 2.1, prompted with the boxes, may turn **pothole** boxes into masks, each checked by a person.
+  - Never for cracks: SAM, SAM 2 and Grounded-SAM fail on cracks [Certain, UDTIRI-Crack benchmark].
+  - RDD Japan and Czech are not used: they carry the same RDD2020 licence question as India.
+- **Two training lineages until the RDD licence is confirmed:**
+  - a **clean lineage**, trained only on our Delhi labels;
+  - an **RDD-pretrained lineage**.
+
+  Only the clean lineage is released. The Method Lab reports what RDD adds. Pre-training "for research only" does not remove the licence risk, because the weights carry into the released model.
 - **Delhi fine-tuning:**
   - label **1,500–2,500 Delhi Mapillary frames**;
   - mine them **40% from the model's uncertain or likely-positive frames, 30% at random and 30% from the worst-looking corridors**, so defects are not too rare to learn.
@@ -549,10 +601,26 @@ Our own labels need about **600–1,000 instances per new class**. That is the m
   - agreement between the two annotators reported per class;
   - disagreements settled by the advisor.
 - **Blurred areas:** anything Mapillary has blurred is marked "ignore". We never label people or vehicles.
+- **Shapes** (Section 7.1):
+  - Objects (Model A) are drawn as one polygon each.
+  - Alligator cracking is one polygon around the whole cracked zone. Linear cracks inside it are not labelled separately.
+  - **Linear cracks are centreline polylines, not boxes.** A box around a diagonal crack measures mostly sound road.
+  - Areas (Model B) are coarse polygons. They take about 7 minutes a frame, against about 90 for fine, every-pixel labelling [Likely, Cityscapes figures].
+  - Hairline cracks are labelled only in the near field (Section 7.6).
+- **The labelling guide (Task 1.5) must follow these shapes.** The first draft drew linear cracks as boxes.
 
 ## 7.4 Training
 
-- **Model:** RF-DETR segmentation, Small first, then Medium if time allows. Input at 1024–1280 px.
+- **Model A (objects):** RF-DETR segmentation, **Large first, then XL or 2XL** if the validation split shows a gain.
+  - All segmentation sizes from Nano to 2XL are Apache-2.0. Seg-Max is not on that list, so it is not used.
+  - Larger sizes help small objects most: on COCO, small-object mask AP rises from 25.5 (Medium) to 33.9 (2XL) [Certain, RF-DETR paper]. Potholes and edge breaks are small in Mapillary frames, and speed does not matter here.
+  - Small datasets need more than 100 epochs; use early stopping.
+  - Input size: check the valid multiple first. The training docs say "divisible by 56", which 1024 and 1280 are not. Try tiling the near-field lower half of the frame.
+- **Model B (areas):** EoMT on DINOv2 ViT-B, then ViT-L, against a DINOv2 + DPT baseline.
+  - Start from raw DINOv2 weights, never from Cityscapes, ADE20K or Vistas checkpoints.
+  - EoMT is weak at ViT-S, so ViT-B is the smallest size used.
+  - A bake-off on the Delhi validation split picks the head. The rule for picking is written down before training.
+- **Fallback for the Objects365 risk:** if Roboflow cannot confirm the RF-DETR weights (Section 3.13), train EoMT in instance mode on raw DINOv2, on our data only. Measure its cost on the first 800 Delhi frames.
 - **Augmentation for open imagery:**
   - motion blur;
   - JPEG artefacts;
@@ -560,7 +628,7 @@ Our own labels need about **600–1,000 instances per new class**. That is the m
   - simulated fisheye distortion;
   - scale jitter.
 - **Calibration:** temperature scaling on the validation set, so that confidence scores mean something for the review queue.
-- **Compute:** a rented GPU, about **40–80 hours** in total [Guessing]. Inference on 50,000 frames takes a few GPU-hours.
+- **Compute:** a rented GPU, about **40–80 hours** in total for Model A, plus perhaps **20–40 hours** for Model B and its bake-off [Guessing]. Inference on 50,000 frames takes a few GPU-hours for both.
 
 ## 7.5 Review queue
 
@@ -583,13 +651,31 @@ IRC:82 uses **% of road area**. From one uncalibrated camera, area is the weakes
    - Map that share to the Good/Fair/Poor bands, not to a number.
    - Mark the section "area approximate".
 
+**What "area" means for each defect.** IRC:82 scores the area of pavement **affected** (L × B on its survey form), not the area of crack pixels. It has no rule for turning a crack's length into an area (Section 3.13). So, on the ground plane:
+
+- alligator cracking, patches, potholes and ravelling are measured as region areas;
+- **linear cracks are measured as centreline length × 0.2 m.** This width is a **project convention** taken from China's JTG 5210-2018, not an IRC rule. The pavement engineer confirms it, and it is a value in the rules file;
+- crack-pixel area is never used for rating;
+- grid-cell counting (0.1 m cells, as in JTG 5210) is computed only as a check for the Method Lab.
+
+**How the two models are merged:**
+
+- The denominator is Model B's carriageway inside the 3–15 m zone, projected to the ground.
+- Model A's objects are clipped to that carriageway.
+- A pothole inside a cracked area is subtracted from the cracked area (the FHWA LTPP rule).
+
+**What the % covers.** One camera sees about 1–1.5 lanes, while IRC's denominator is all lanes in one direction. Sections therefore report "% of the observed carriageway", labelled as the condition of the surveyed lane. They also keep the raw m², so that contract limits written in m² can be checked.
+
+**Where labelling effort pays.** On a 7 m carriageway, 5% of a 100 m section is 35 m². That is 175 m of linear crack at 0.2 m. Cracking grades are therefore driven mostly by alligator and block areas, so careful alligator polygons in the near field matter more than hairline cracks far away.
+
 Every section shows **which method was used**. The Method Lab reports how much area estimates differ between methods, and against the home-city tape measurements if that track runs.
 
 ## 7.7 Metrics
 
 | Level | Metric | Data |
 |---|---|---|
-| Detection | Precision, recall, F1 per class at IoU 0.5; mask IoU for areas | Delhi test areas; RDD India hold-out as a sanity check |
+| Objects (Model A) | Precision, recall, F1 per class at IoU 0.5; pothole area error | Delhi test areas; RDD India hold-out as a sanity check |
+| Areas (Model B) | IoU for the carriageway (the denominator), cracked area, ravelling and dust; section-level cracking-% error | Delhi test areas |
 | Section | Weighted kappa (IRC:82 band) and ICC (URCI) against expert ratings | Expert portal (Section 9) |
 | Stability | Change in URCI between two captures of the same section | Test-retest set |
 | Ranking | Spearman correlation of the work-list rank against the experts' rank | Expert portal |
@@ -620,6 +706,15 @@ We show the result as a range, for example **"IRC:82: 1.8–2.2 (4 of 7 defects 
 - Appendix 4 gives potholes the lowest weight (0.5).
 - A road with 2% of its area in potholes and nothing else wrong still rates "Good".
 - That is why we rank on URCI, not on the IRC rating.
+
+**IRC:82-2023.** A second revision (July 2023) exists [Certain, read 11 Dec 2026]:
+
+- **Unchanged:** the cracking bands, and recording each defect as L × B.
+- **Potholes:** counted in "pothole units", the affected area ÷ 0.1 m². So one 0.5 m² pothole is 5 units, and potholes need ground-plane area, not detection counts.
+- **Removed and added:** shoving and settlement are dropped, and roughness (IRI) bands are added.
+- **New 0–100 PCI:** the four defects a camera can see carry only 0.46 of its weight. IRI and rut depth need instruments.
+
+The two editions can disagree sharply on the same road. The rules file gets a 2023 profile next to the 2015 one; the pavement engineer decides which the demo shows, and whether 2023 counts are read per section or per km. A 2024 draft amendment corrects the pothole equation; whether it was notified is unverified.
 
 ## 8.2 URCI-visual v0 (0–100)
 
@@ -671,7 +766,7 @@ These targets are written into `validation/prereg.md` and committed to git **bef
 
 | ID | Test | Target | If missed |
 |---|---|---|---|
-| V1 | Detection F1 per class, on Delhi test areas | Pothole ≥ 0.55; alligator crack ≥ 0.45; linear crack ≥ 0.40; dust/debris ≥ 0.40 | Report it; drop any class below 0.30 from the indices |
+| V1 | Per-class accuracy on Delhi test areas. Model A: F1. Model B: IoU and section-level area error | Pothole F1 ≥ 0.55; debris F1 ≥ 0.40. Carriageway IoU, cracked-area IoU, dust IoU and section cracking-% error: targets set in `validation/prereg.md` (Task 3.6), before any test result | Report it; drop any class below its floor (F1 0.30; IoU floor set in the prereg) from the indices |
 | V2 | RDD India hold-out F1 (sanity check) | ≥ 0.50 | Check for a data or training bug |
 | V3 | Section band agreement, AI against expert consensus (weighted kappa) | ≥ 0.6 good; 0.4–0.6 screening | Below 0.4: present as "assistive only" (Gate G2) |
 | V4 | Human-to-human agreement | Reported as the ceiling | AI kappa should reach at least 0.8 × human kappa |
@@ -887,7 +982,9 @@ All figures are [Guessing]; check prices before spending.
 |---|---|---|---|
 | Delhi imagery is too thin or too old | High | Gate G0; extend the age limit to 36 months with a label; add D3 or H | Coverage audit, W0 |
 | Mapillary objects to the use, or the terms are unclear | Medium | Keep the demo private as an evaluation; store no images; fall back to our own Track H images | Reply to the W0 email |
-| RDD2022 licence turns out to be restrictive | Medium | Use it for research pre-training only until confirmed; train on our own labels, and on BharatPotHole if licensed | Authors' reply |
+| RDD2022 licence turns out to be restrictive (the India images were first published as CC BY-NC 3.0) | Medium–High | Two training lineages; release only the one trained on our own Delhi labels until the authors confirm (Section 7.2). Research pre-training alone is not a fallback, because its weights carry into the released model | Authors' reply |
+| RF-DETR's pretraining on Objects365 ("academic purpose only") makes its weights contested | Low–Medium | Ask Roboflow for a written statement; measure a fallback trained only on our data (Section 7.4) | Roboflow's reply |
+| A dependency changes its licence (DEIMv2 did in August 2026) | Medium | Pin versions; store each LICENSE file; CI fails if an excluded package or checkpoint is loaded | Licence check at each upgrade |
 | Many camera types (domain shift) | High | Frame selection, augmentation, accuracy reported per camera, drop the worst cameras | Per-camera F1 in W2 |
 | Central New Delhi roads are too good to show defects | High | Add D2 and D3; mine likely positives for labelling | First-model counts in W1 |
 | Area estimates are unreliable | High | Fall back to ordinal bands; show the method per section | SfM spike in W1 |
@@ -935,7 +1032,9 @@ All figures are [Guessing]; check prices before spending.
 ## 16.2 Requests to others
 
 - **Mapillary:** confirm that a road-condition service for public agencies fits Section 12, and say whether offline still frames are allowed.
-- **RDD2022 and BharatPotHole authors:** confirm the licence for commercial training.
+- **RDD2022 and BharatPotHole authors:** confirm the licence for commercial training. For RDD2022, ask which licence governs the India subset: CC BY-SA 4.0 (GitHub README) or CC BY-NC 3.0 (the RDD2020 deposit on Mendeley). Also ask whether Indian agencies and a commercial vendor may use models and masks derived from it.
+- **Roboflow:** a written statement that the Apache-2.0 RF-DETR-Seg weights, pretrained on Objects365 with SAM 2 masks, may be self-hosted in products used by Indian government agencies and by a commercial vendor. Also confirm Seg-Max's licence.
+- **MTPDSD and PaveSeg authors** (vehicle-camera pavement images with masks): their licences.
 
 ## 16.3 Items to verify
 
@@ -949,8 +1048,14 @@ All figures are [Guessing]; check prices before spending.
 8. The PWD 60 ft rule, and NDMC jurisdiction in D1.
 9. Whether the CAQM stretch lists are complete, and where each stretch lies.
 10. The MapillaryJS licence, and the rule for offline display.
-11. What the IRC:82-2023 revision changes (not seen).
+11. ~~What the IRC:82-2023 revision changes (not seen).~~ Read on 11 Dec 2026; see Section 8.1. Still open: whether its 2024 draft amendment was notified, and its PCI curve for cracking.
 12. The count of OSM `smoothness` and `surface` tags in Delhi.
+13. The valid input-size multiple for RF-DETR segmentation (Section 7.4).
+14. Whether `rfdetr` can train segmentation from DINOv2-only weights, without the Objects365 pretraining.
+15. The mask format RF-DETR segmentation expects, and that Hugging Face EoMT trains on custom classes with an ignore label.
+16. The ground footprint of a pixel at 3–15 m on Mapillary crops: is a 0.2 m crack strip resolvable, and where should the far limit of the zone sit?
+17. Which IRC:82 table applies to each Delhi road class: urban (Table 5.3) or highway (Table 5.1).
+18. The IDD (India Driving Dataset) licence, which is shown only after login.
 
 ---
 
@@ -976,9 +1081,31 @@ All figures are [Guessing]; check prices before spending.
 - RF-DETR licensing: https://roboflow.com/model-licenses/rf-detr
 - Ultralytics licence: https://www.ultralytics.com/license
 
+**AI model choice (checked 11 December 2026; full list in `docs/research/2026-12-11_model_choice.md`)**
+
+- RF-DETR paper: https://arxiv.org/abs/2511.09554
+- RF-DETR licence table and release 1.4.1: https://github.com/roboflow/rf-detr/blob/develop/README.md#license and https://github.com/roboflow/rf-detr/releases/tag/1.4.1
+- DINOv2 licence: https://github.com/facebookresearch/dinov2/blob/main/README.md#license
+- EoMT code and paper: https://github.com/tue-mps/eomt and https://arxiv.org/abs/2503.19108
+- UniMatch V2 (DINOv2 with few labels): https://arxiv.org/abs/2410.10777
+- SAM 2 licence: https://github.com/facebookresearch/sam2/blob/main/README.md#license
+- Mask2Former model zoo (CC BY-NC weights): https://github.com/facebookresearch/Mask2Former/blob/main/MODEL_ZOO.md
+- SegFormer licence: https://github.com/NVlabs/SegFormer/blob/master/LICENSE
+- DEIMv2 licence: https://github.com/Intellindust-AI-Lab/DEIMv2/blob/main/LICENSE.md
+- DINOv3 licence: https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md
+- Objects365 terms: https://www.objects365.org/download.html
+- RDD2022 README (CC BY-SA 4.0): https://github.com/sekilab/RoadDamageDetector
+- RDD2020 on Mendeley (CC BY-NC 3.0): https://data.mendeley.com/datasets/5ty2wb6gvg/1
+- UDTIRI-Crack benchmark: https://arxiv.org/abs/2503.18082
+- Street-level crack instance segmentation (UWGB-StreetCrack): https://arxiv.org/abs/2605.26095
+- RDD2022 detector re-run (RF-DETR against YOLOv8): https://huggingface.co/dronefreak/rdd2022-yolov8m
+
 **Pavement and dust science**
 
 - IRC:82-2015: https://law.resource.org/pub/in/bis/irc/irc.gov.in.082.2015.pdf
+- IRC:82-2023 (an unofficial copy read on 11 Dec 2026; buy the official copy from IRC before citing it): https://cdnc.heyzine.com/files/uploaded/af6fbe7a239154d9200b2ead03429af3946da477.pdf
+- China JTG 5210-2018 (0.2 m crack strip; 0.1 m grid): https://xxgk.mot.gov.cn/jigou/glj/202204/P020220425579066545831.pdf
+- FHWA LTPP Distress Identification Manual: https://www.fhwa.dot.gov/publications/research/infrastructure/pavements/ltpp/13092/13092.pdf
 - EPA AP-42 13.2.1: https://www.epa.gov/sites/production/files/2020-10/documents/13.2.1_paved_roads.pdf
 - Delhi and Chennai silt loads (Springer): https://link.springer.com/10.1007/s11869-021-01102-x
 - IIT Kanpur consortium report for DPCC: https://www.dpcc.delhigovt.nic.in/uploads/news/819b9fef9cf4a2a574a10d3bbc421cfd.pdf
