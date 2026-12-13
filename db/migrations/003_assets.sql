@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS mly_feature (
   zone              text NOT NULL,
   first_seen        timestamptz,
   last_seen         timestamptz,
-  stale             boolean NOT NULL,           -- last seen more than assets.stale_after_months before assets.asof
+  stale             boolean NOT NULL,           -- last seen more than assets.stale_after_months before assets.asof, or no last_seen
   aligned_direction real,
   section_id        text REFERENCES section ON DELETE SET NULL,   -- nearest within assets.max_offset_m, else null
   link_id           text REFERENCES link ON DELETE SET NULL,
@@ -21,4 +21,5 @@ CREATE TABLE IF NOT EXISTS mly_feature (
 
 CREATE INDEX IF NOT EXISTS mly_feature_geom_gix ON mly_feature USING gist (geom);
 CREATE INDEX IF NOT EXISTS mly_feature_sec_ix   ON mly_feature (section_id);
+CREATE INDEX IF NOT EXISTS mly_feature_link_ix  ON mly_feature (link_id);
 CREATE INDEX IF NOT EXISTS mly_feature_grp_ix   ON mly_feature (asset_group);

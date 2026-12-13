@@ -111,7 +111,9 @@ assets:
   # so cells start small and split early. Checked against 0.00125 deg tiles (handoffs/1.4.md).
   start_cell_deg: 0.0025            # [guess] about 250 m
   split_at: 300                     # [guess] split a cell that returns this many rows
-  grid_offsets: [0, 0.5]            # [guess] crawl twice, the second grid shifted half a cell; keep the union
+  # crawl twice, the second grid shifted by this share of a cell; keep the union. Not 0.5: once cells split,
+  # a half-cell shift gives the same boxes as the first grid, and the same box always gives the same answer.
+  grid_offsets: [0, 0.3333]         # [guess]
   groups:                           # first group that matches wins
     sign: ["regulatory--*", "warning--*", "information--*", "complementary--*",
            "object--traffic-sign--front", "object--traffic-sign--direction-front",
@@ -122,7 +124,7 @@ assets:
     catch_basin: ["object--catch-basin"]   # [guess] drain inlets; useful for drainage, not in the plan's list
   exclude: ["*--back", "*-back"]    # [guess] the back of a sign or light is the same object seen from behind
   classified_sign_type: trafficsign # object_type of signs Mapillary has classified (e.g. regulatory--keep-left--g1)
-  sign_dedupe_m: 3                  # [guess] an unclassified sign this close to a classified one is the same sign
+  sign_dedupe_m: 3                  # [guess] an unclassified sign this close to a classified one is the same sign (dates are merged)
   max_offset_m: 20                  # [guess] farther than this from every section: kept, but on no section
   road_classes: road_classes_network   # key under network: which links assets are assigned to
-  stale_after_months: 24            # [guess] same as coverage.max_age_months; last seen before this = flagged
+  stale_after_months: 24            # [guess] same as coverage.max_age_months; last seen before this, or no date = flagged

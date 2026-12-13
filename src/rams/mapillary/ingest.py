@@ -104,14 +104,14 @@ def crawl(bbox, client: Client, max_area: float, min_cell: float, start_cell: fl
             full = st == "toobig" or len(rows) >= client.split_at
             with lock:
                 stats["calls"] += 1
+                for r in rows:      # also when splitting: a /map_features quarter can omit what its parent returned
+                    seen[r["id"]] = r
                 if full and (b[2] - b[0]) > min_cell:
                     stats["splits"] += 1
                     for c in split4(b):
                         q.put(c)
                 else:
                     stats["capped_at_min"] += full
-                    for r in rows:
-                        seen[r["id"]] = r
             time.sleep(PAUSE_S)
 
     ts = [threading.Thread(target=worker) for _ in range(WORKERS)]

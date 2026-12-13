@@ -7,6 +7,7 @@ POSTGRES_DB (rams), POSTGRES_PASSWORD (required, no default).
 
 Refuses to load unless data/network/manifest.json is a full build of exactly the
 active zones in the rules file, so a partial or stale build cannot replace the tables.
+Tables that depend on the network lose rows or links; the output says which to reload.
 """
 from __future__ import annotations
 
@@ -74,6 +75,32 @@ def _copy(cur, table: str, cols: str, path, select: str) -> int:
     return cur.rowcount
 
 
+def clear_network(cur) -> list[str]:
+    """Empty link, section and station; return a note for each dependent table that now needs reloading.
+
+    Not TRUNCATE ... CASCADE: it ignores ON DELETE SET NULL and would empty mly_feature. Assets stay,
+    off any section. coverage and frame_pick rows mean nothing without a section and go (ON DELETE CASCADE).
+    """
+    def count(table: str, where: str = "true") -> int:
+        cur.execute("SELECT to_regclass(%s)", (table,))
+        if cur.fetchone()[0] is None:      # its migration has not run yet
+            return 0
+        cur.execute(f"SELECT count(*) FROM {table} WHERE {where}")
+        return cur.fetchone()[0]
+
+    notes = []
+    if n := count("coverage") + count("frame_pick"):
+        notes.append(f"coverage and frame_pick emptied ({n} rows): run python -m rams.mapillary.load_pg "
+                     "(select first if the network changed)")
+    if n := count("mly_feature", "section_id IS NOT NULL"):
+        cur.execute("UPDATE mly_feature SET section_id = NULL, link_id = NULL, offset_m = NULL, along_m = NULL, side = NULL")
+        notes.append(f"{n} assets in mly_feature are now on no section: run python -m rams.mapillary.features build, then load")
+    cur.execute("TRUNCATE station")
+    cur.execute("DELETE FROM section")
+    cur.execute("DELETE FROM link")
+    return notes
+
+
 def main() -> None:
     if not (OUT_DIR / "manifest.json").exists():
         sys.exit(f"{OUT_DIR / 'manifest.json'} missing; run python -m rams.network.build first")
@@ -84,7 +111,7 @@ def main() -> None:
         sys.exit(f"not loading {OUT_DIR / 'manifest.json'}: {ex}. Tables unchanged.")
     with connect() as conn, conn.cursor() as cur:
         cur.execute(MIGRATION.read_text())
-        cur.execute("TRUNCATE station, section, link CASCADE")
+        notes = clear_network(cur)
         n_link = _copy(cur, "link",
                        "link_id text, zone text, road_name text, road_class text, oneway boolean, lanes text, "
                        "surface text, osm_way_ids text, length_m real, geom_wkt text",
@@ -112,6 +139,8 @@ def main() -> None:
         if got != want:
             sys.exit(f"row counts differ from manifest: {got} != {want}")
     print("loaded", got)
+    for note in notes:
+        print("note:", note)
 
 
 if __name__ == "__main__":

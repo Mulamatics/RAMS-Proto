@@ -16,11 +16,13 @@ are stored, never pixels.
    way round it.
    Writes data/raw/mapillary/features/<zone>.jsonl.
 2. build: keep the classes in rules `assets.groups`, drop backs of signs and
-   lights, drop unclassified signs within `sign_dedupe_m` of a classified sign,
+   lights, drop unclassified signs within `sign_dedupe_m` of a classified sign
+   (the sign kept takes the earliest first_seen and latest last_seen of both),
    assign each feature to its nearest section within `max_offset_m`.
    Writes data/assets/mly_feature.csv.gz and manifest.json.
 3. load: replace the PostGIS table mly_feature (db/migrations/003_assets.sql).
-   Needs the network tables (python -m rams.network.load_pg) first.
+   Needs the network tables (python -m rams.network.load_pg) first. Refuses if the
+   network is not the one the assets were assigned to in step 2.
 
 4. check: recall of the crawl on sample cells against small-tile queries
    (writes data/assets/crawl_check.json).
@@ -30,6 +32,8 @@ Usage: python -m rams.mapillary.features [crawl|build|all|load|check]   (all = c
 from __future__ import annotations
 
 import fnmatch
+import gzip
+import hashlib
 import json
 import sys
 import time
@@ -159,18 +163,32 @@ def zone_of(lon: np.ndarray, lat: np.ndarray, zs: dict) -> np.ndarray:
 
 
 def dedupe_signs(f: pd.DataFrame, classified_type: str, radius_m: float) -> np.ndarray:
-    """True for unclassified signs within radius_m of a classified sign (the same sign, detected twice)."""
+    """Row number of the sign each row is a duplicate of, or -1.
+
+    A duplicate is an unclassified sign within radius_m of a classified one (the same sign,
+    detected twice); it belongs to the nearest classified sign.
+    """
     sign = (f["group"] == "sign").to_numpy()
     cls = sign & (f["object_type"] == classified_type).to_numpy()
-    drop = np.zeros(len(f), dtype=bool)
+    into = np.full(len(f), -1)
     if not cls.any():
-        return drop
+        return into
     tree = cKDTree(f.loc[cls, ["x", "y"]].to_numpy())
     cand = np.flatnonzero(sign & ~cls)
     if len(cand):
-        d, _ = tree.query(f.iloc[cand][["x", "y"]].to_numpy(), distance_upper_bound=radius_m)
-        drop[cand[np.isfinite(d)]] = True
-    return drop
+        d, i = tree.query(f.iloc[cand][["x", "y"]].to_numpy(), distance_upper_bound=radius_m)
+        near = np.isfinite(d)
+        into[cand[near]] = np.flatnonzero(cls)[i[near]]
+    return into
+
+
+def merge_duplicates(f: pd.DataFrame, into: np.ndarray) -> pd.DataFrame:
+    """Drop the duplicates found by dedupe_signs; the row kept takes the earliest first_seen and latest last_seen."""
+    dup = into >= 0
+    owner = np.where(dup, into, np.arange(len(f)))
+    f = f.assign(first_seen=f["first_seen"].groupby(owner).transform("min"),
+                 last_seen=f["last_seen"].groupby(owner).transform("max"))
+    return f[~dup].reset_index(drop=True)
 
 
 def assign_sections(f: pd.DataFrame, secs: pd.DataFrame, max_offset_m: float) -> pd.DataFrame:
@@ -207,7 +225,7 @@ def load_features(paths) -> pd.DataFrame:
     lat = np.array([r["geometry"]["coordinates"][1] for r in recs], dtype=float)
     x, y = Transformer.from_crs(4326, CRS, always_xy=True).transform(lon, lat)
     return pd.DataFrame({
-        "feature_id": [r["id"] for r in recs], "class_value": [r.get("object_value") for r in recs],
+        "feature_id": [r["id"] for r in recs], "class_value": [r.get("object_value") or "" for r in recs],
         "object_type": [r.get("object_type") for r in recs], "lon": lon, "lat": lat, "x": x, "y": y,
         "first_seen": pd.to_datetime([r.get("first_seen_at") for r in recs], utc=True),
         "last_seen": pd.to_datetime([r.get("last_seen_at") for r in recs], utc=True),
@@ -215,6 +233,16 @@ def load_features(paths) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------- build
+def network_hash() -> str:
+    """Hash of the links and sections that assets are assigned to. Contents only: gzip headers hold a timestamp."""
+    h = hashlib.sha256()
+    for name in ("links.csv.gz", "sections.csv.gz"):
+        with gzip.open(NET_DIR / name, "rb") as fh:
+            while b := fh.read(1 << 20):
+                h.update(b)
+    return h.hexdigest()[:16]
+
+
 def build(rules: Rules) -> dict:
     A = rules.data["assets"]
     zs = zones(rules)
@@ -227,11 +255,11 @@ def build(rules: Rules) -> dict:
     f["zone"] = zone_of(f["lon"].to_numpy(), f["lat"].to_numpy(), zs)
     f = f[f["zone"].notna()].reset_index(drop=True)
     n_in_zone = len(f)
-    f["group"] = [group_of(v or "", A["groups"], A["exclude"]) for v in f["class_value"]]
+    f["group"] = [group_of(v, A["groups"], A["exclude"]) for v in f["class_value"]]
     not_asset = f["group"].isna()
     f = f[~not_asset].reset_index(drop=True)
-    dup = dedupe_signs(f, A["classified_sign_type"], float(A["sign_dedupe_m"]))
-    f = f[~dup].reset_index(drop=True)
+    into = dedupe_signs(f, A["classified_sign_type"], float(A["sign_dedupe_m"]))
+    f = merge_duplicates(f, into)
 
     classes = rules.data["network"][A["road_classes"]]
     links = pd.read_csv(NET_DIR / "links.csv.gz", usecols=["link_id", "road_class"])
@@ -241,7 +269,7 @@ def build(rules: Rules) -> dict:
 
     asof = pd.Timestamp(A["asof"], tz="UTC")
     f["age_months"] = (asof - f["last_seen"]).dt.total_seconds() * 1000 / MS_PER_MONTH
-    f["stale"] = f["age_months"] > float(A["stale_after_months"])
+    f["stale"] = ~(f["age_months"] <= float(A["stale_after_months"]))   # no last_seen: age is NaN, so stale
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     cols = ["feature_id", "group", "class_value", "object_type", "zone", "x", "y", "first_seen", "last_seen",
@@ -255,10 +283,11 @@ def build(rules: Rules) -> dict:
     manifest = {
         "task": "1.4", "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "crs": f"EPSG:{CRS}",
         "rules_version": rules.version, "rules_hash": rules.hash, "asof": A["asof"],
-        "network_rules_hash": net_manifest.get("rules_hash"),
+        "network_rules_hash": net_manifest.get("rules_hash"), "network_hash": network_hash(),
         "inputs": {p.name: sha256(p) for p in paths},
         "funnel": {"crawled_unique": n_raw, "in_zone": n_in_zone, "not_an_asset_class": int(not_asset.sum()),
-                   "duplicate_signs": int(dup.sum()), "kept": int(len(f)), "on_a_section": int(on.sum())},
+                   "duplicate_signs": int((into >= 0).sum()), "kept": int(len(f)), "on_a_section": int(on.sum())},
+        "no_last_seen": int(f["last_seen"].isna().sum()),
         "by_group": f["group"].value_counts().to_dict(),
         "by_zone_group": {f"{z}/{g}": {k: int(v) for k, v in row.items()} for (z, g), row in by.iterrows()},
         "offset_m_median": float(np.median(f.loc[on, "offset_m"].astype(float))) if on.any() else None,
@@ -269,9 +298,17 @@ def build(rules: Rules) -> dict:
 
 
 # ---------------------------------------------------------------- load
+def check_network(manifest: dict) -> None:
+    """Exit unless data/network is the network the assets were assigned to."""
+    if manifest.get("network_hash") != network_hash():
+        sys.exit("not loading: data/network has changed since the assets were built, or an older version built them. "
+                 "Run python -m rams.mapillary.features build, then load again. Table unchanged.")
+
+
 def load_pg() -> None:
     from rams.network.load_pg import _copy, connect   # needs the db extra
     manifest = json.loads((OUT_DIR / "manifest.json").read_text())
+    check_network(manifest)
     with connect() as conn, conn.cursor() as cur:
         cur.execute((ROOT / "db/migrations/003_assets.sql").read_text())
         cur.execute("TRUNCATE mly_feature")
@@ -285,6 +322,12 @@ def load_pg() -> None:
                   f"'{manifest['rules_hash']}', ST_SetSRID(ST_MakePoint(x, y), {CRS}) FROM {{stg}}")
         if n != manifest["counts"]["mly_feature"]:
             sys.exit(f"row count {n} differs from manifest {manifest['counts']['mly_feature']}")
+        # data/network can be newer than the tables, so check against the loaded sections too
+        cur.execute("SELECT count(*) FROM mly_feature f JOIN section s USING (section_id) "
+                    "WHERE abs(ST_Distance(f.geom, s.geom) - f.offset_m) > 0.05")
+        if bad := cur.fetchone()[0]:
+            sys.exit(f"not loading: {bad} assets do not fit the sections in the database. "
+                     "Run python -m rams.network.load_pg, then load again. Table unchanged.")
     print("loaded", {"mly_feature": n})
 
 
